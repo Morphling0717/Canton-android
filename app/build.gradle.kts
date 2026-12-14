@@ -13,10 +13,22 @@ android {
     minSdk = 26
     targetSdk = 36
     versionCode = 1
-    versionName = "1.1.0"
+    versionName = "1.1.0-beta.1"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     ndk {
       abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    }
+  }
+
+  signingConfigs {
+    val ksPath = System.getenv("CANTO_KEYSTORE_PATH")
+    if (!ksPath.isNullOrBlank()) {
+      create("release") {
+        storeFile = file(ksPath)
+        storePassword = System.getenv("CANTO_KEYSTORE_PASSWORD") ?: ""
+        keyAlias = System.getenv("CANTO_KEY_ALIAS") ?: ""
+        keyPassword = System.getenv("CANTO_KEY_PASSWORD") ?: ""
+      }
     }
   }
 
@@ -24,6 +36,7 @@ android {
     release {
       isMinifyEnabled = true
       isShrinkResources = true
+      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
       proguardFiles(
         getDefaultProguardFile("proguard-android-optimize.txt"),
         "proguard-rules.pro",

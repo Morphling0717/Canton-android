@@ -27,28 +27,67 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
       - name: Run JVM unit tests
         run: ./gradlew testDebugUnitTest
 
       - name: Run Android Lint
         run: ./gradlew lintDebug
 
-      - name: Assemble Debug & Release APKs
-        run: ./gradlew assembleDebug assembleRelease
+      - name: Assemble Release APK
+        run: ./gradlew assembleRelease
+
+      - name: Package versioned APK & SHA-256 checksums
+        id: pkg
+        run: |
+          mkdir -p dist-release
+          APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            APK_NAME="Canto-android-${TAG_NAME}.apk"
+          else
+            APK_NAME="Canto-android-ci-${GITHUB_SHA::7}.apk"
+          fi
+          cp "${APK_SRC}" "dist-release/${APK_NAME}"
+          (cd dist-release && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          ls -lh dist-release/
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: canto-android-apks
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
+          name: canto-android-apk
+          path: dist-release/*
 
       - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: "歌匣 · Canto Android ${{ github.ref_name }}"
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
-            app/build/outputs/apk/release/*.apk
-            app/build/outputs/apk/debug/*.apk
-          generate_release_notes: true
+            dist-release/${{ steps.pkg.outputs.apk_name }}
+            dist-release/SHA256SUMS.txt
+          body: |
+            ## 歌匣 · Canto Android ${{ github.ref_name }}
+
+            **歌匣 · Canto Android** 是配合桌面端 [歌匣 · Canto](https://github.com/Morphling0717/Canto)（建议桌面端 `v1.1.1+`）使用的原生 Kotlin + Jetpack Compose 无线遥控台与低延迟无线提词台。
+
+            > [!NOTE]
+            > 当前为 **Beta 预览测试版**，持续迭代完善中；APK 已启用 R8 优化并签名，下载后可直接安装到 Android 8.0+ 手机体验（需允许安装未知来源应用）。
+
+            ### 核心体验亮点
+
+            - **扫码即连，局域网极速配对**：与桌面端处于同一 Wi-Fi 下，打开桌面顶栏「遥控」扫码即可自动配对（支持局域网自动发现与断线秒级重连）。
+            - **01 台前 / 02 点播 / 03 曲目册 / 04 放映室**：
+              - 120Hz 原生丝滑触控手感：进度条与广播级音量推子跟手不闪回、不卡顿，队列支持顺滑左滑置顶/右滑移除；
+              - 短波音源拨盘全平台搜歌点播与歌单外链灌录、3D 唱片盒匣曲目册；
+              - 5 路 OBS 画面与文字 PV 特效实时暗房调色、点歌板皮肤切换。
+            - **全屏低延迟无线提词台**：支持逐字卡拉 OK 扫光、振假名与双语翻译、>4 秒间奏倒数、OLED 纯黑节能模式、分光镜水平镜像、双指缩放与毫秒级本机歌词偏移微调，内置防息屏常亮。
+            - **双主题切换**：支持暗夜（Nocturne）与日间暖纸（Playbill）双主题及封面自适应氛围光影。
+
+            ---
+
+            反馈问题或建议欢迎在 [Issues](https://github.com/Morphling0717/Canton-android/issues) 留言！
