@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,9 +48,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,8 +90,10 @@ fun FloatingGlassDockWithMiniTape(
     liveLyricLine: String,
     coverUrl: String?,
     isPlaying: Boolean,
+    progressFraction: Float = 0f,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
+    onReplay: () -> Unit = {},
     onOpenTeleprompter: () -> Unit,
     haptics: CantoHaptics,
     modifier: Modifier = Modifier,
@@ -117,6 +124,7 @@ fun FloatingGlassDockWithMiniTape(
                 lyricLine = liveLyricLine,
                 coverUrl = coverUrl,
                 isPlaying = isPlaying,
+                progressFraction = progressFraction,
                 onTapBody = {
                     haptics.tick()
                     onSelectTab(CantoMainTab.STAGE)
@@ -128,6 +136,10 @@ fun FloatingGlassDockWithMiniTape(
                 onNext = {
                     haptics.detent()
                     onNext()
+                },
+                onReplay = {
+                    haptics.detent()
+                    onReplay()
                 },
                 onOpenTeleprompter = {
                     haptics.detent()
@@ -248,13 +260,20 @@ private fun MiniTapeStrip(
     lyricLine: String,
     coverUrl: String?,
     isPlaying: Boolean,
+    progressFraction: Float,
     onTapBody: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
+    onReplay: () -> Unit,
     onOpenTeleprompter: () -> Unit,
 ) {
     val palette = LocalCantoPalette.current
+    val density = LocalDensity.current
+    val swipeThresholdPx = with(density) { 48.dp.toPx() }
     val spinDeg = remember { mutableFloatStateOf(0f) }
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    val latestOnNext by rememberUpdatedState(onNext)
+    val latestOnReplay by rememberUpdatedState(onReplay)
 
     LaunchedEffect(isPlaying) {
         if (!isPlaying) return@LaunchedEffect
@@ -268,16 +287,52 @@ private fun MiniTapeStrip(
         }
     }
 
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer { translationX = dragOffsetX * 0.25f }
             .clip(RoundedCornerShape(16.dp))
             .background(palette.surfaceGlass)
             .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-            .clickable { onTapBody() }
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        when {
+                            dragOffsetX <= -swipeThresholdPx -> latestOnNext()
+                            dragOffsetX >= swipeThresholdPx -> latestOnReplay()
+                        }
+                        dragOffsetX = 0f
+                    },
+                    onDragCancel = { dragOffsetX = 0f },
+                    onHorizontalDrag = { _, dragAmount ->
+                        dragOffsetX = (dragOffsetX + dragAmount).coerceIn(-swipeThresholdPx * 1.6f, swipeThresholdPx * 1.6f)
+                    },
+                )
+            }
+            .clickable { onTapBody() },
     ) {
+        // Subtle 1.5dp top progress hairline
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .align(Alignment.TopStart)
+                .background(palette.hairline),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
+                    .height(2.dp)
+                    .background(palette.accent),
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
         Box(
             modifier = Modifier
                 .size(34.dp)
@@ -358,6 +413,7 @@ private fun MiniTapeStrip(
             contentAlignment = Alignment.Center,
         ) {
             Icon(Icons.Rounded.SkipNext, contentDescription = "切歌", tint = palette.inkSecondary, modifier = Modifier.size(20.dp))
+        }
         }
     }
 }

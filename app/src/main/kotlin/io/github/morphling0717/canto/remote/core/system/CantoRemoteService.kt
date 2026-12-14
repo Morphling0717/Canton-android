@@ -37,9 +37,17 @@ class CantoRemoteService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaSession: MediaSessionCompat? = null
     private var lastTitle: String = "歌匣 · Canto 遥控台"
+    private var lastArtist: String = "已连接局域网舞台"
     private var lastSubtitle: String = "已连接局域网舞台"
     private var lastPlaying: Boolean = false
     private var lastCover: Bitmap? = null
+    private var lastDurationMs: Long = 0L
+    private var lastPositionMs: Long = 0L
+    private var lastPlaybackRate: Float = 1.0f
+    private var lastPostedSubtitle: String = ""
+    private var lastPostedTitle: String = ""
+    private var lastPostedPlaying: Boolean = false
+    private var lastNotifPostMs: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -60,6 +68,11 @@ class CantoRemoteService : Service() {
                     override fun onStop() {
                         app.controlSocket.sendSimpleCmd("stop")
                     }
+                    override fun onSeekTo(pos: Long) {
+                        if (pos >= 0L) {
+                            app.controlSocket.sendSeek(pos / 1000.0)
+                        }
+                    }
                 },
             )
             isActive = true
@@ -77,26 +90,60 @@ class CantoRemoteService : Service() {
             app.controlSocket.snapshot.collectLatest { snap ->
                 if (snap == null) {
                     lastTitle = "歌匣 · Canto 遥控台"
-                    lastSubtitle = "等待连接电脑端"
+                    lastArtist = "等待连接电脑端"
+                    lastSubtitle = lastArtist
                     lastPlaying = false
+                    lastDurationMs = 0L
+                    lastPositionMs = 0L
                 } else {
                     val stage = snap.stageOutput
                     val isExt = stage != null && stage.source != "internal"
                     val np = snap.nowPlaying
                     lastTitle = if (isExt) stage!!.title.ifBlank { "外部舞台" } else np?.item?.media?.title ?: "等待开场曲目"
-                    val artist = if (isExt) stage!!.artist else np?.item?.media?.artist ?: "点歌队列空闲"
-                    val lyric = if (isExt) stage!!.lyricNow?.now?.text else np?.lyricNow?.now?.text
-                    lastSubtitle = lyric?.takeIf { it.isNotBlank() } ?: artist
+                    lastArtist = if (isExt) stage!!.artist.ifBlank { "外部音源" } else np?.item?.media?.artist ?: "点歌队列空闲"
+                    val liveTick = app.controlSocket.clockTick.value
+                    val liveLyric = liveTick?.lyricNow?.now?.text?.takeIf { it.isNotBlank() }
+                        ?: if (isExt) stage!!.lyricNow?.now?.text else np?.lyricNow?.now?.text
+                    lastSubtitle = liveLyric?.takeIf { it.isNotBlank() } ?: lastArtist
                     lastPlaying = if (isExt) stage!!.status == "playing" else snap.status == "playing"
+                    val dur = when {
+                        liveTick != null && liveTick.durationSecs > 0 -> liveTick.durationSecs
+                        isExt -> stage!!.durationSecs
+                        else -> np?.durationSecs ?: (np?.item?.media?.durationSecs?.toDouble() ?: 0.0)
+                    }
+                    lastDurationMs = (dur.coerceAtLeast(0.0) * 1000.0).toLong()
+                    lastPositionMs = (app.controlSocket.syncClock.currentPosition(System.nanoTime()) * 1000.0).toLong()
                 }
                 lastCover = app.latestCoverBitmap.value
-                updateMediaSessionAndNotification()
+                updateMediaSessionAndNotification(forceNotif = true)
+            }
+        }
+        serviceScope.launch {
+            app.controlSocket.clockTick.collectLatest { tick ->
+                if (tick == null) return@collectLatest
+                val nextPlaying = tick.status == "playing"
+                val nextDurMs = (tick.durationSecs.coerceAtLeast(0.0) * 1000.0).toLong()
+                val nextPosMs = (app.controlSocket.syncClock.currentPosition(System.nanoTime()) * 1000.0).toLong()
+                val nextRate = tick.playbackRate.toFloat().coerceIn(0.25f, 4.0f)
+                val nextSub = tick.lyricNow?.now?.text?.takeIf { it.isNotBlank() } ?: lastArtist
+
+                val jumped = kotlin.math.abs(nextPosMs - lastPositionMs) > 1500L
+                val changed = nextPlaying != lastPlaying || nextSub != lastSubtitle || kotlin.math.abs(nextDurMs - lastDurationMs) > 500L
+                lastPlaying = nextPlaying
+                if (nextDurMs > 0L) lastDurationMs = nextDurMs
+                lastPositionMs = nextPosMs
+                lastPlaybackRate = nextRate
+                lastSubtitle = nextSub
+
+                if (changed || jumped) {
+                    updateMediaSessionAndNotification(forceNotif = false)
+                }
             }
         }
         serviceScope.launch {
             app.latestCoverBitmap.collectLatest { bmp ->
                 lastCover = bmp
-                updateMediaSessionAndNotification()
+                updateMediaSessionAndNotification(forceNotif = true)
             }
         }
     }
@@ -121,32 +168,49 @@ class CantoRemoteService : Service() {
         super.onDestroy()
     }
 
-    private fun updateMediaSessionAndNotification() {
+    private fun updateMediaSessionAndNotification(forceNotif: Boolean = false) {
         val ms = mediaSession ?: return
         val meta = MediaMetadataCompat.Builder()
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, lastTitle)
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, lastSubtitle)
             .apply {
+                if (lastDurationMs > 0L) {
+                    putLong(MediaMetadataCompat.METADATA_KEY_DURATION, lastDurationMs)
+                }
                 lastCover?.let { putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it) }
             }
             .build()
         ms.setMetadata(meta)
 
         val stateCode = if (lastPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
+        val posForState = if (lastDurationMs > 0L) {
+            lastPositionMs.coerceIn(0L, lastDurationMs)
+        } else {
+            PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN
+        }
         val pb = PlaybackStateCompat.Builder()
             .setActions(
                 PlaybackStateCompat.ACTION_PLAY or
                     PlaybackStateCompat.ACTION_PAUSE or
                     PlaybackStateCompat.ACTION_PLAY_PAUSE or
                     PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                    PlaybackStateCompat.ACTION_SEEK_TO or
                     PlaybackStateCompat.ACTION_STOP,
             )
-            .setState(stateCode, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1.0f)
+            .setState(stateCode, posForState, if (lastPlaying) lastPlaybackRate else 0f)
             .build()
         ms.setPlaybackState(pb)
 
-        val nm = getSystemService(NotificationManager::class.java)
-        nm?.notify(NOTIF_ID, buildNotification())
+        val nowMs = System.currentTimeMillis()
+        val textOrStateChanged = lastTitle != lastPostedTitle || lastSubtitle != lastPostedSubtitle || lastPlaying != lastPostedPlaying
+        if (forceNotif || (textOrStateChanged && nowMs - lastNotifPostMs >= 900L)) {
+            lastPostedTitle = lastTitle
+            lastPostedSubtitle = lastSubtitle
+            lastPostedPlaying = lastPlaying
+            lastNotifPostMs = nowMs
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.notify(NOTIF_ID, buildNotification())
+        }
     }
 
     private fun buildNotification(): Notification {

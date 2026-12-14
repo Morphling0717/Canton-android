@@ -18,12 +18,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -31,7 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,30 +71,53 @@ fun DarkroomTab(
     app: CantoApplication,
     session: StoredHostSession,
     snapshot: StageSnapshot?,
+    tabState: CantoTabStates,
     onToast: (String) -> Unit,
 ) {
     val palette = LocalCantoPalette.current
     val scope = rememberCoroutineScope()
+    val channelListState = rememberLazyListState()
 
-    var channel by remember { mutableIntStateOf(0) } // 0..4 (CH-01 ~ CH-05)
-    var monitorCollapsed by remember { mutableStateOf(false) }
-    var engineFilter by remember { mutableStateOf("ALL") }
-    var hostFonts by remember { mutableStateOf<List<String>>(emptyList()) }
-    var effectMods by remember { mutableStateOf<List<EffectModInfo>>(emptyList()) }
+    val channel = tabState.darkroomChannel
+    val monitorCollapsed = tabState.darkroomMonitorCollapsed
+    val engineFilter = tabState.darkroomEngineFilter
+    val hostFonts = tabState.darkroomHostFonts
+    val effectMods = tabState.darkroomEffectMods
     var showFontPicker by remember { mutableStateOf(false) }
     var fontQuery by remember { mutableStateOf("") }
 
     val serverOverlay = snapshot?.config?.overlay ?: OverlayConfig()
-    var draftOverlay by remember(serverOverlay) { mutableStateOf(serverOverlay) }
+    var draftOverlay by remember { mutableStateOf(serverOverlay) }
+    var overlayHoldUntilMs by remember { mutableLongStateOf(0L) }
+    var boardTitleDraft by remember(draftOverlay.boardTitle) { mutableStateOf(draftOverlay.boardTitle) }
+
+    // Sync from server only when not actively dragging / committing (prevents live-drag snap-back!)
+    LaunchedEffect(serverOverlay) {
+        if (System.currentTimeMillis() >= overlayHoldUntilMs) {
+            draftOverlay = serverOverlay
+        }
+    }
+
+    LaunchedEffect(channel) {
+        runCatching { channelListState.animateScrollToItem((channel - 1).coerceAtLeast(0)) }
+    }
 
     LaunchedEffect(Unit) {
-        runCatching { app.apiClient.fetchEffectMods(session) }
-            .onSuccess { effectMods = it }
+        if (tabState.darkroomEffectMods.isEmpty()) {
+            runCatching { app.apiClient.fetchEffectMods(session) }
+                .onSuccess { tabState.darkroomEffectMods = it }
+        }
+    }
+
+    fun previewOverlay(transform: (OverlayConfig) -> OverlayConfig) {
+        overlayHoldUntilMs = Long.MAX_VALUE
+        draftOverlay = transform(draftOverlay)
     }
 
     fun commitOverlay(transform: (OverlayConfig) -> OverlayConfig) {
         val next = transform(draftOverlay)
         draftOverlay = next
+        overlayHoldUntilMs = System.currentTimeMillis() + 650L
         app.controlSocket.patchSnapshot { s ->
             s.copy(config = s.config.copy(overlay = next))
         }
@@ -100,6 +126,16 @@ fun DarkroomTab(
                 .onFailure { onToast(it.message ?: "OBS 配置同步失败") }
         }
     }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = palette.accent,
+        unfocusedBorderColor = palette.hairlineStrong,
+        focusedTextColor = palette.inkPrimary,
+        unfocusedTextColor = palette.inkPrimary,
+        focusedContainerColor = palette.surface2,
+        unfocusedContainerColor = palette.surface2,
+        cursorColor = palette.accent,
+    )
 
     val np = snapshot?.nowPlaying
     val output = snapshot?.stageOutput
@@ -170,27 +206,26 @@ fun DarkroomTab(
             }
         }
 
-        // 5-Channel Switcher
+        // 5-Channel Switcher (auto-centers smoothly on switch)
         val channels = listOf("CH-01 总板", "CH-02 视频", "CH-03 歌词", "CH-04 频谱", "CH-05 特效")
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        LazyRow(
+            state = channelListState,
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            channels.forEachIndexed { idx, label ->
+            itemsIndexed(channels) { idx, label ->
                 ChipPill(
                     text = label,
                     active = channel == idx,
                     onClick = {
                         app.haptics.tick()
-                        channel = idx
+                        tabState.darkroomChannel = idx
                     },
                 )
             }
         }
 
-        // Live Miniature OBS Monitor (collapsible)
+        // Live Miniature OBS Monitor (collapsible, updates at 120Hz while dragging GradingFader!)
         DarkroomLiveMonitor(
             channel = channel,
             overlay = draftOverlay,
@@ -203,7 +238,7 @@ fun DarkroomTab(
             collapsed = monitorCollapsed,
             onToggleCollapse = {
                 app.haptics.tick()
-                monitorCollapsed = !monitorCollapsed
+                tabState.darkroomMonitorCollapsed = !monitorCollapsed
             },
         )
 
@@ -233,18 +268,70 @@ fun DarkroomTab(
                 ColorSwatchStrip("主题强调色", draftOverlay.accentColor) { hex ->
                     app.haptics.tick(); commitOverlay { it.copy(accentColor = hex) }
                 }
-                GradingFader("不透明度", draftOverlay.opacity.toFloat(), 0.25f..1f, 0.05f, "${(draftOverlay.opacity * 100).roundToInt()}%", app.haptics) { v ->
-                    commitOverlay { it.copy(opacity = v.toDouble()) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = boardTitleDraft,
+                        onValueChange = { boardTitleDraft = it.take(32) },
+                        placeholder = { Text("总板标题…", fontSize = 11.sp, color = palette.inkMuted) },
+                        singleLine = true,
+                        colors = fieldColors,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    ChipPill(
+                        text = "应用标题",
+                        active = boardTitleDraft != draftOverlay.boardTitle,
+                        onClick = {
+                            app.haptics.detent()
+                            commitOverlay { it.copy(boardTitle = boardTitleDraft.trim().ifBlank { "歌匣 · 直播点歌台" }) }
+                            onToast("已更新 OBS 总板标题")
+                        },
+                    )
                 }
-                GradingFader("卡片缩放", draftOverlay.scale.toFloat(), 0.6f..1.5f, 0.05f, "${(draftOverlay.scale * 100).roundToInt()}%", app.haptics) { v ->
-                    commitOverlay { it.copy(scale = v.toDouble()) }
-                }
-                GradingFader("圆角半径", draftOverlay.cornerRadius.toFloat(), 0f..32f, 2f, "${draftOverlay.cornerRadius}px", app.haptics) { v ->
-                    commitOverlay { it.copy(cornerRadius = v.roundToInt()) }
-                }
-                GradingFader("待播上限", draftOverlay.maxVisibleQueue.toFloat(), 1f..12f, 1f, "${draftOverlay.maxVisibleQueue} 首", app.haptics) { v ->
-                    commitOverlay { it.copy(maxVisibleQueue = v.roundToInt()) }
-                }
+                GradingFader(
+                    label = "不透明度",
+                    value = draftOverlay.opacity.toFloat(),
+                    range = 0.25f..1f,
+                    step = 0.05f,
+                    format = { "${(it * 100).roundToInt()}%" },
+                    haptics = app.haptics,
+                    onPreview = { v -> previewOverlay { it.copy(opacity = v.toDouble()) } },
+                    onCommit = { v -> commitOverlay { it.copy(opacity = v.toDouble()) } },
+                )
+                GradingFader(
+                    label = "卡片缩放",
+                    value = draftOverlay.scale.toFloat(),
+                    range = 0.6f..1.5f,
+                    step = 0.05f,
+                    format = { "${(it * 100).roundToInt()}%" },
+                    haptics = app.haptics,
+                    onPreview = { v -> previewOverlay { it.copy(scale = v.toDouble()) } },
+                    onCommit = { v -> commitOverlay { it.copy(scale = v.toDouble()) } },
+                )
+                GradingFader(
+                    label = "圆角半径",
+                    value = draftOverlay.cornerRadius.toFloat(),
+                    range = 0f..32f,
+                    step = 2f,
+                    format = { "${it.roundToInt()}px" },
+                    haptics = app.haptics,
+                    onPreview = { v -> previewOverlay { it.copy(cornerRadius = v.roundToInt()) } },
+                    onCommit = { v -> commitOverlay { it.copy(cornerRadius = v.roundToInt()) } },
+                )
+                GradingFader(
+                    label = "待播上限",
+                    value = draftOverlay.maxVisibleQueue.toFloat(),
+                    range = 1f..12f,
+                    step = 1f,
+                    format = { "${it.roundToInt()} 首" },
+                    haptics = app.haptics,
+                    onPreview = { v -> previewOverlay { it.copy(maxVisibleQueue = v.roundToInt()) } },
+                    onCommit = { v -> commitOverlay { it.copy(maxVisibleQueue = v.roundToInt()) } },
+                )
                 GradingSwitch("显示内嵌歌词", draftOverlay.showLyrics) { c -> commitOverlay { it.copy(showLyrics = c) } }
                 GradingSwitch("显示双语翻译", draftOverlay.showTranslation) { c -> commitOverlay { it.copy(showTranslation = c) } }
                 GradingSwitch("显示待播队列", draftOverlay.showQueue) { c -> commitOverlay { it.copy(showQueue = c) } }
@@ -252,7 +339,10 @@ fun DarkroomTab(
                 GradingSwitch("滚动跑马灯公告", draftOverlay.showMarquee) { c -> commitOverlay { it.copy(showMarquee = c) } }
                 FontPickerButton(draftOverlay.fontFamily) {
                     scope.launch {
-                        if (hostFonts.isEmpty()) runCatching { app.apiClient.fetchSystemFonts(session) }.onSuccess { hostFonts = it }
+                        if (tabState.darkroomHostFonts.isEmpty()) {
+                            runCatching { app.apiClient.fetchSystemFonts(session) }
+                                .onSuccess { tabState.darkroomHostFonts = it }
+                        }
                         showFontPicker = true
                     }
                 }
@@ -278,12 +368,26 @@ fun DarkroomTab(
                 ColorSwatchStrip("进度条与 HUD 主色", draftOverlay.video.accentColor) { hex ->
                     app.haptics.tick(); commitOverlay { it.copy(video = it.video.copy(accentColor = hex)) }
                 }
-                GradingFader("HUD 透明度", draftOverlay.video.opacity.toFloat(), 0.2f..1f, 0.05f, "${(draftOverlay.video.opacity * 100).roundToInt()}%", app.haptics) { v ->
-                    commitOverlay { it.copy(video = it.video.copy(opacity = v.toDouble())) }
-                }
-                GradingFader("视频圆角", draftOverlay.video.cornerRadius.toFloat(), 0f..32f, 2f, "${draftOverlay.video.cornerRadius}px", app.haptics) { v ->
-                    commitOverlay { it.copy(video = it.video.copy(cornerRadius = v.roundToInt())) }
-                }
+                GradingFader(
+                    label = "HUD 透明度",
+                    value = draftOverlay.video.opacity.toFloat(),
+                    range = 0.2f..1f,
+                    step = 0.05f,
+                    format = { "${(it * 100).roundToInt()}%" },
+                    haptics = app.haptics,
+                    onPreview = { v -> previewOverlay { it.copy(video = it.video.copy(opacity = v.toDouble())) } },
+                    onCommit = { v -> commitOverlay { it.copy(video = it.video.copy(opacity = v.toDouble())) } },
+                )
+                GradingFader(
+                    label = "视频圆角",
+                    value = draftOverlay.video.cornerRadius.toFloat(),
+                    range = 0f..32f,
+                    step = 2f,
+                    format = { "${it.roundToInt()}px" },
+                    haptics = app.haptics,
+                    onPreview = { v -> previewOverlay { it.copy(video = it.video.copy(cornerRadius = v.roundToInt())) } },
+                    onCommit = { v -> commitOverlay { it.copy(video = it.video.copy(cornerRadius = v.roundToInt())) } },
+                )
                 GradingSwitch("铺满 16:9 画布", draftOverlay.video.fillCanvas) { c -> commitOverlay { it.copy(video = it.video.copy(fillCanvas = c)) } }
                 GradingSwitch("显示曲目信息 HUD", draftOverlay.video.showHud) { c -> commitOverlay { it.copy(video = it.video.copy(showHud = c)) } }
                 GradingSwitch("显示点歌人角标", draftOverlay.video.showRequester) { c -> commitOverlay { it.copy(video = it.video.copy(showRequester = c)) } }
@@ -332,12 +436,26 @@ fun DarkroomTab(
                 ColorSwatchStrip("逐字高亮色", draftOverlay.lyrics.accentColor) { hex ->
                     app.haptics.tick(); commitOverlay { it.copy(lyrics = it.lyrics.copy(accentColor = hex)) }
                 }
-                GradingFader("歌词字号倍率", draftOverlay.lyrics.fontScale.toFloat(), 0.7f..2.0f, 0.05f, "${(draftOverlay.lyrics.fontScale * 100).roundToInt()}%", app.haptics) { v ->
-                    commitOverlay { it.copy(lyrics = it.lyrics.copy(fontScale = v.toDouble())) }
-                }
-                GradingFader("字幕描边宽度", draftOverlay.lyrics.strokeWidth.toFloat(), 0f..6f, 0.5f, "${draftOverlay.lyrics.strokeWidth}px", app.haptics) { v ->
-                    commitOverlay { it.copy(lyrics = it.lyrics.copy(strokeWidth = v.toDouble())) }
-                }
+                GradingFader(
+                    label = "歌词字号倍率",
+                    value = draftOverlay.lyrics.fontScale.toFloat(),
+                    range = 0.7f..2.0f,
+                    step = 0.05f,
+                    format = { "${(it * 100).roundToInt()}%" },
+                    haptics = app.haptics,
+                    onPreview = { v -> previewOverlay { it.copy(lyrics = it.lyrics.copy(fontScale = v.toDouble())) } },
+                    onCommit = { v -> commitOverlay { it.copy(lyrics = it.lyrics.copy(fontScale = v.toDouble())) } },
+                )
+                GradingFader(
+                    label = "字幕描边宽度",
+                    value = draftOverlay.lyrics.strokeWidth.toFloat(),
+                    range = 0f..6f,
+                    step = 1f,
+                    format = { "${it.roundToInt()}px" },
+                    haptics = app.haptics,
+                    onPreview = { v -> previewOverlay { it.copy(lyrics = it.lyrics.copy(strokeWidth = v.roundToInt())) } },
+                    onCommit = { v -> commitOverlay { it.copy(lyrics = it.lyrics.copy(strokeWidth = v.roundToInt())) } },
+                )
                 GradingSwitch("显示上下句预览", draftOverlay.lyrics.showPrevNext) { c -> commitOverlay { it.copy(lyrics = it.lyrics.copy(showPrevNext = c)) } }
                 GradingSwitch("显示中文翻译", draftOverlay.lyrics.showTranslation) { c -> commitOverlay { it.copy(lyrics = it.lyrics.copy(showTranslation = c)) } }
                 GradingSwitch("显示罗马音", draftOverlay.lyrics.showRoma) { c -> commitOverlay { it.copy(lyrics = it.lyrics.copy(showRoma = c)) } }
@@ -352,9 +470,24 @@ fun DarkroomTab(
                         ChipPill(label, draftOverlay.spectrum.style == id, { app.haptics.tick(); commitOverlay { it.copy(spectrum = it.spectrum.copy(style = id)) } }, Modifier.weight(1f))
                     }
                 }
+                Text("频谱底板皮肤", color = palette.inkMuted, fontSize = 11.sp)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for ((id, label) in listOf(
+                        "transparent" to "纯透明",
+                        "firefly" to "萤火微光",
+                        "glass" to "毛玻璃",
+                        "cyber" to "赛博霓虹",
+                        "sakura" to "樱花和风",
+                    )) {
+                        ChipPill(label, draftOverlay.spectrum.theme == id, { app.haptics.tick(); commitOverlay { it.copy(spectrum = it.spectrum.copy(theme = id)) } })
+                    }
+                }
                 Text("染色模式", color = palette.inkMuted, fontSize = 11.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((id, label) in listOf("accent" to "单色主调", "gradient" to "双色渐变", "rainbow" to "虹彩光谱")) {
+                    for ((id, label) in listOf("accent" to "单色主调", "cover_auto" to "封面取色", "rainbow" to "虹彩光谱")) {
                         ChipPill(label, draftOverlay.spectrum.colorMode == id, { app.haptics.tick(); commitOverlay { it.copy(spectrum = it.spectrum.copy(colorMode = id)) } }, Modifier.weight(1f))
                     }
                 }
@@ -364,12 +497,26 @@ fun DarkroomTab(
                 ColorSwatchStrip("次频段颜色", draftOverlay.spectrum.secondaryColor) { hex ->
                     app.haptics.tick(); commitOverlay { it.copy(spectrum = it.spectrum.copy(secondaryColor = hex)) }
                 }
-                GradingFader("频段柱数量", draftOverlay.spectrum.barCount.toFloat(), 12f..64f, 4f, "${draftOverlay.spectrum.barCount} 柱", app.haptics) { v ->
-                    commitOverlay { it.copy(spectrum = it.spectrum.copy(barCount = v.roundToInt())) }
-                }
-                GradingFader("律动灵敏度", draftOverlay.spectrum.sensitivity.toFloat(), 0.4f..2.2f, 0.1f, "${String.format("%.1f", draftOverlay.spectrum.sensitivity)}x", app.haptics) { v ->
-                    commitOverlay { it.copy(spectrum = it.spectrum.copy(sensitivity = v.toDouble())) }
-                }
+                GradingFader(
+                    label = "频段柱数量",
+                    value = draftOverlay.spectrum.barCount.toFloat(),
+                    range = 12f..64f,
+                    step = 4f,
+                    format = { "${it.roundToInt()} 柱" },
+                    haptics = app.haptics,
+                    onPreview = { v -> previewOverlay { it.copy(spectrum = it.spectrum.copy(barCount = v.roundToInt())) } },
+                    onCommit = { v -> commitOverlay { it.copy(spectrum = it.spectrum.copy(barCount = v.roundToInt())) } },
+                )
+                GradingFader(
+                    label = "律动灵敏度",
+                    value = draftOverlay.spectrum.sensitivity.toFloat(),
+                    range = 0.4f..2.2f,
+                    step = 0.1f,
+                    format = { "${String.format("%.1f", it)}x" },
+                    haptics = app.haptics,
+                    onPreview = { v -> previewOverlay { it.copy(spectrum = it.spectrum.copy(sensitivity = v.toDouble())) } },
+                    onCommit = { v -> commitOverlay { it.copy(spectrum = it.spectrum.copy(sensitivity = v.toDouble())) } },
+                )
                 GradingSwitch("霓虹发光", draftOverlay.spectrum.glow) { c -> commitOverlay { it.copy(spectrum = it.spectrum.copy(glow = c)) } }
             }
 
@@ -377,7 +524,7 @@ fun DarkroomTab(
                 // Engine Filter
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for ((code, label) in listOf("ALL" to "全部 18", "DOM" to "DOM", "Canvas" to "Canvas", "Pixi" to "Pixi", "3D" to "3D")) {
-                        ChipPill(label, engineFilter == code, { app.haptics.tick(); engineFilter = code }, Modifier.weight(1f))
+                        ChipPill(label, engineFilter == code, { app.haptics.tick(); tabState.darkroomEngineFilter = code }, Modifier.weight(1f))
                     }
                 }
 
@@ -482,12 +629,26 @@ fun DarkroomTab(
                     }
                 }
 
-                GradingFader("音律爆发强度", draftOverlay.effect.beatStrength.toFloat(), 0f..2.2f, 0.1f, "${String.format("%.1f", draftOverlay.effect.beatStrength)}x", app.haptics) { v ->
-                    commitOverlay { it.copy(effect = it.effect.copy(beatStrength = v.toDouble())) }
-                }
-                GradingFader("主歌词字号", draftOverlay.effect.lyricsFontScale.toFloat(), 0.6f..1.8f, 0.05f, "${(draftOverlay.effect.lyricsFontScale * 100).roundToInt()}%", app.haptics) { v ->
-                    commitOverlay { it.copy(effect = it.effect.copy(lyricsFontScale = v.toDouble())) }
-                }
+                GradingFader(
+                    label = "音律爆发强度",
+                    value = draftOverlay.effect.beatStrength.toFloat(),
+                    range = 0f..2.2f,
+                    step = 0.1f,
+                    format = { "${String.format("%.1f", it)}x" },
+                    haptics = app.haptics,
+                    onPreview = { v -> previewOverlay { it.copy(effect = it.effect.copy(beatStrength = v.toDouble())) } },
+                    onCommit = { v -> commitOverlay { it.copy(effect = it.effect.copy(beatStrength = v.toDouble())) } },
+                )
+                GradingFader(
+                    label = "主歌词字号",
+                    value = draftOverlay.effect.lyricsFontScale.toFloat(),
+                    range = 0.6f..1.8f,
+                    step = 0.05f,
+                    format = { "${(it * 100).roundToInt()}%" },
+                    haptics = app.haptics,
+                    onPreview = { v -> previewOverlay { it.copy(effect = it.effect.copy(lyricsFontScale = v.toDouble())) } },
+                    onCommit = { v -> commitOverlay { it.copy(effect = it.effect.copy(lyricsFontScale = v.toDouble())) } },
+                )
                 GradingSwitch("日间戏单配色 (Daylight)", draftOverlay.effect.isDaylight) { c -> commitOverlay { it.copy(effect = it.effect.copy(isDaylight = c)) } }
                 GradingSwitch("透明底色 (叠加 OBS 画面)", draftOverlay.effect.transparent) { c -> commitOverlay { it.copy(effect = it.effect.copy(transparent = c)) } }
                 GradingSwitch("音频频谱联动", draftOverlay.effect.audioReactive) { c -> commitOverlay { it.copy(effect = it.effect.copy(audioReactive = c)) } }
@@ -520,14 +681,18 @@ fun DarkroomTab(
         }
         AlertDialog(
             onDismissRequest = { showFontPicker = false },
-            title = { Text("选择主机系统字体") },
+            containerColor = palette.surface1,
+            titleContentColor = palette.inkPrimary,
+            textContentColor = palette.inkSecondary,
+            title = { Text("选择主机系统字体", color = palette.inkPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = fontQuery,
                         onValueChange = { fontQuery = it },
-                        placeholder = { Text("搜索字体名…") },
+                        placeholder = { Text("搜索字体名…", color = palette.inkMuted) },
                         singleLine = true,
+                        colors = fieldColors,
                     )
                     Column(
                         modifier = Modifier
@@ -565,7 +730,7 @@ fun DarkroomTab(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showFontPicker = false }) { Text("关闭") } },
+            confirmButton = { TextButton(onClick = { showFontPicker = false }) { Text("关闭", color = palette.accent) } },
         )
     }
 }
@@ -593,24 +758,25 @@ private fun GradingFader(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     step: Float,
-    displayValue: String,
+    format: (Float) -> String,
     haptics: io.github.morphling0717.canto.remote.core.design.CantoHaptics,
+    onPreview: (Float) -> Unit,
     onCommit: (Float) -> Unit,
 ) {
     val palette = LocalCantoPalette.current
-    var live by remember(value) { mutableStateOf(value) }
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, color = palette.inkSecondary, fontSize = 11.sp)
-            Text(displayValue, color = palette.accent, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+            Text(format(value), color = palette.accent, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
         }
         StudioFader(
-            value = live,
+            value = value,
             min = range.start,
             max = range.endInclusive,
             step = step,
             haptics = haptics,
-            onValueChange = { live = it },
+            valueLabel = format,
+            onValueChange = { onPreview(it) },
             onValueChangeFinished = { onCommit(it) },
         )
     }

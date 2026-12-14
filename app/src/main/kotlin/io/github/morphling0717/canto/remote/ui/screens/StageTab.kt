@@ -59,6 +59,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,14 +94,17 @@ fun StageTab(
     app: CantoApplication,
     session: StoredHostSession,
     snapshot: StageSnapshot?,
+    tabState: CantoTabStates,
     gyroTilt: GyroTiltState,
     ecoMode: Boolean,
+    isForeground: Boolean,
     localLyricOffsetMs: Int,
+    onNavigateToRequest: () -> Unit,
     onOpenTeleprompter: () -> Unit,
     onToast: (String) -> Unit,
 ) {
     val palette = LocalCantoPalette.current
-    var subTab by remember { mutableStateOf(StageSubTab.MAIN) }
+    val subTab = StageSubTab.entries.getOrElse(tabState.stageSubTabIndex) { StageSubTab.MAIN }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Sub-tab segmented switcher
@@ -127,7 +132,7 @@ fun StageTab(
                         .background(if (selected) palette.accent else Color.Transparent)
                         .clickable {
                             app.haptics.tick()
-                            subTab = tab
+                            tabState.stageSubTabIndex = tab.ordinal
                         }
                         .padding(vertical = 7.dp),
                     contentAlignment = Alignment.Center,
@@ -149,6 +154,7 @@ fun StageTab(
                 snapshot = snapshot,
                 gyroTilt = gyroTilt,
                 ecoMode = ecoMode,
+                isForeground = isForeground,
                 localLyricOffsetMs = localLyricOffsetMs,
                 onOpenTeleprompter = onOpenTeleprompter,
                 onToast = onToast,
@@ -157,6 +163,8 @@ fun StageTab(
                 app = app,
                 session = session,
                 snapshot = snapshot,
+                tabState = tabState,
+                onNavigateToRequest = onNavigateToRequest,
                 onToast = onToast,
             )
             StageSubTab.TELETYPE -> StageTeletypeDeck(
@@ -182,6 +190,7 @@ private fun StageMainDeck(
     snapshot: StageSnapshot?,
     gyroTilt: GyroTiltState,
     ecoMode: Boolean,
+    isForeground: Boolean,
     localLyricOffsetMs: Int,
     onOpenTeleprompter: () -> Unit,
     onToast: (String) -> Unit,
@@ -263,12 +272,12 @@ private fun StageMainDeck(
             )
         }
 
-        // Live 120Hz OLED VU Meter & Oscilloscope
+        // Live 120Hz OLED VU Meter & Oscilloscope (suspends in background!)
         OledVuMeter(
             spectrumSocket = app.spectrumSocket,
             isPlaying = isPlaying,
             ecoMode = ecoMode,
-            suspended = false,
+            suspended = !isForeground,
             measuredLufs = np?.measuredLufs,
         )
 
@@ -277,6 +286,7 @@ private fun StageMainDeck(
             app = app,
             lyrics = lyrics,
             title = title,
+            isForeground = isForeground,
             localLyricOffsetMs = localLyricOffsetMs,
             onOpenTeleprompter = onOpenTeleprompter,
         )
@@ -296,6 +306,7 @@ private fun StageMainDeck(
                 app = app,
                 durationSecs = durationSecs,
                 isExternal = isExternal,
+                isForeground = isForeground,
                 localLyricOffsetMs = localLyricOffsetMs,
             )
 
@@ -479,20 +490,28 @@ private fun StageQueueDeck(
     app: CantoApplication,
     session: StoredHostSession,
     snapshot: StageSnapshot?,
+    tabState: CantoTabStates,
+    onNavigateToRequest: () -> Unit,
     onToast: (String) -> Unit,
 ) {
     val palette = LocalCantoPalette.current
     val scope = rememberCoroutineScope()
-    var section by remember { mutableIntStateOf(0) } // 0 待播, 1 专辑池, 2 已唱历史
-    var history by remember { mutableStateOf<List<QueueItem>>(emptyList()) }
+    val section = tabState.stageQueueSection
+    val history = tabState.stageHistory
     var loadingHistory by remember { mutableStateOf(false) }
 
-    LaunchedEffect(section) {
-        if (section == 2) {
+    fun reloadHistory() {
+        scope.launch {
             loadingHistory = true
             runCatching { app.apiClient.fetchHistory(session).take(50) }
-                .onSuccess { history = it }
+                .onSuccess { tabState.stageHistory = it }
             loadingHistory = false
+        }
+    }
+
+    LaunchedEffect(section) {
+        if (section == 2 && history.isEmpty()) {
+            reloadHistory()
         }
     }
 
@@ -507,9 +526,9 @@ private fun StageQueueDeck(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ChipPill("待播 ${queue.size}", section == 0, { app.haptics.tick(); section = 0 }, Modifier.weight(1f))
-            ChipPill("专辑池 ${albumQueue.size}", section == 1, { app.haptics.tick(); section = 1 }, Modifier.weight(1f))
-            ChipPill("已唱历史", section == 2, { app.haptics.tick(); section = 2 }, Modifier.weight(1f))
+            ChipPill("待播 ${queue.size}", section == 0, { app.haptics.tick(); tabState.stageQueueSection = 0 }, Modifier.weight(1f))
+            ChipPill("专辑池 ${albumQueue.size}", section == 1, { app.haptics.tick(); tabState.stageQueueSection = 1 }, Modifier.weight(1f))
+            ChipPill("已唱历史", section == 2, { app.haptics.tick(); tabState.stageQueueSection = 2; reloadHistory() }, Modifier.weight(1f))
         }
 
         when (section) {
@@ -545,7 +564,32 @@ private fun StageQueueDeck(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (queue.isEmpty()) {
-                        item { EmptyStageBox("当前待播队列为空，去「02 点播」点几首吧") }
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(palette.surface1)
+                                    .border(1.dp, palette.hairline, RoundedCornerShape(14.dp))
+                                    .padding(22.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text("当前待播队列为空，去「02 点播」点几首吧", color = palette.inkMuted, fontSize = 12.sp)
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(palette.accent)
+                                        .clickable {
+                                            app.haptics.detent()
+                                            onNavigateToRequest()
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                ) {
+                                    Text("前往 02 点播", color = palette.textOnAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     } else {
                         itemsIndexed(queue, key = { _, item -> item.id }) { idx, item ->
                             SwipeableTrackRow(
@@ -1026,28 +1070,44 @@ private fun QueueItemCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (onToggleMode != null) {
-            Icon(
-                imageVector = if (item.playbackMode == "video_stage") Icons.Rounded.Movie else Icons.Rounded.MusicNote,
-                contentDescription = "切换音影模式",
-                tint = if (item.playbackMode == "video_stage") palette.sky else palette.inkMuted,
-                modifier = Modifier.size(18.dp).clickable { onToggleMode() },
-            )
-            Spacer(Modifier.width(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onToggleMode != null) {
+                QueueActionIcon(
+                    icon = if (item.playbackMode == "video_stage") Icons.Rounded.Movie else Icons.Rounded.MusicNote,
+                    desc = "切换音影模式",
+                    tint = if (item.playbackMode == "video_stage") palette.sky else palette.inkMuted,
+                    onClick = onToggleMode,
+                )
+            }
+            if (onMoveUp != null) {
+                QueueActionIcon(Icons.Rounded.ArrowUpward, "上移", palette.inkSecondary, onMoveUp)
+            }
+            if (onMoveDown != null) {
+                QueueActionIcon(Icons.Rounded.ArrowDownward, "下移", palette.inkSecondary, onMoveDown)
+            }
+            if (onPromote != null) {
+                QueueActionIcon(Icons.Rounded.VerticalAlignTop, "顶置", palette.accent, onPromote)
+            }
+            QueueActionIcon(Icons.Rounded.DeleteOutline, "移除", palette.signalRed.copy(alpha = 0.85f), onRemove)
         }
-        if (onMoveUp != null) {
-            Icon(Icons.Rounded.ArrowUpward, contentDescription = "上移", tint = palette.inkSecondary, modifier = Modifier.size(18.dp).clickable { onMoveUp() })
-            Spacer(Modifier.width(4.dp))
-        }
-        if (onMoveDown != null) {
-            Icon(Icons.Rounded.ArrowDownward, contentDescription = "下移", tint = palette.inkSecondary, modifier = Modifier.size(18.dp).clickable { onMoveDown() })
-            Spacer(Modifier.width(4.dp))
-        }
-        if (onPromote != null) {
-            Icon(Icons.Rounded.VerticalAlignTop, contentDescription = "顶置", tint = palette.accent, modifier = Modifier.size(18.dp).clickable { onPromote() })
-            Spacer(Modifier.width(6.dp))
-        }
-        Icon(Icons.Rounded.DeleteOutline, contentDescription = "移除", tint = palette.signalRed.copy(alpha = 0.85f), modifier = Modifier.size(18.dp).clickable { onRemove() })
+    }
+}
+
+@Composable
+private fun QueueActionIcon(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    desc: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -1148,13 +1208,15 @@ private fun StageLiveLyricStrip(
     app: CantoApplication,
     lyrics: List<io.github.morphling0717.canto.remote.core.model.LyricsTrack>,
     title: String,
+    isForeground: Boolean,
     localLyricOffsetMs: Int,
     onOpenTeleprompter: () -> Unit,
 ) {
     val palette = LocalCantoPalette.current
     var sampledPos by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(localLyricOffsetMs, title) {
+    LaunchedEffect(localLyricOffsetMs, title, isForeground) {
+        if (!isForeground) return@LaunchedEffect
         while (true) {
             sampledPos = app.controlSocket.syncClock.sample(localLyricOffsetMs).toFloat()
             kotlinx.coroutines.delay(120L)
@@ -1222,16 +1284,18 @@ private fun StageSeekFaderSection(
     app: CantoApplication,
     durationSecs: Double,
     isExternal: Boolean,
+    isForeground: Boolean,
     localLyricOffsetMs: Int,
 ) {
     val palette = LocalCantoPalette.current
     var livePosSecs by remember { mutableFloatStateOf(0f) }
     var scrubbingPos by remember { mutableStateOf<Float?>(null) }
 
-    LaunchedEffect(localLyricOffsetMs, isExternal) {
+    LaunchedEffect(localLyricOffsetMs, isExternal, isForeground) {
+        if (!isForeground) return@LaunchedEffect
         while (true) {
             livePosSecs = app.controlSocket.syncClock.sample(localLyricOffsetMs).toFloat()
-            kotlinx.coroutines.delay(150L)
+            kotlinx.coroutines.delay(100L)
         }
     }
 
@@ -1243,14 +1307,27 @@ private fun StageSeekFaderSection(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(formatMmSs(effectivePos.toDouble()), color = palette.accent, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+            Text(
+                text = formatMmSs(effectivePos.toDouble()),
+                color = palette.accent,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { contentDescription = "canto_seek_time=${formatMmSs(effectivePos.toDouble())}" },
+            )
             Text(
                 text = if (isExternal) "外部捕获只读进度" else if (scrubbingPos != null) "松手即跳转" else "TIMECODE",
                 color = if (scrubbingPos != null) palette.accent else palette.inkMuted,
                 fontSize = 9.sp,
                 fontFamily = FontFamily.Monospace,
             )
-            Text(formatMmSs(durationSecs), color = palette.inkSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Text(
+                text = formatMmSs(durationSecs),
+                color = palette.inkSecondary,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.semantics { contentDescription = "canto_duration_time" },
+            )
         }
         StudioFader(
             value = effectivePos.coerceIn(0f, maxSecs),
@@ -1259,12 +1336,19 @@ private fun StageSeekFaderSection(
             step = 0.5f,
             enabled = !isExternal && durationSecs > 1.0,
             haptics = app.haptics,
+            valueLabel = { formatMmSs(it.toDouble()) },
             onValueChange = { scrubbingPos = it },
             onValueChangeFinished = { target ->
+                val safeTarget = if (durationSecs > 3.0) {
+                    target.toDouble().coerceIn(0.0, durationSecs - 1.5)
+                } else {
+                    target.toDouble().coerceAtLeast(0.0)
+                }
                 scrubbingPos = null
-                livePosSecs = target
-                app.controlSocket.sendSeek(target.toDouble())
+                livePosSecs = safeTarget.toFloat()
+                app.controlSocket.sendSeek(safeTarget)
             },
+            modifier = Modifier.semantics { contentDescription = "canto_seek_fader" },
         )
     }
 }
@@ -1322,6 +1406,7 @@ private fun StageVolumeFaderSection(
             max = 1f,
             step = 0.01f,
             haptics = app.haptics,
+            valueLabel = { "${(it * 100f).roundToInt()}%" },
             onValueChange = { v ->
                 localVol = v
                 holdUntilMs = Long.MAX_VALUE
@@ -1338,10 +1423,11 @@ private fun StageVolumeFaderSection(
                 localVol = v
                 lastSendMs = System.currentTimeMillis()
                 app.controlSocket.sendVolume(v)
-                app.controlSocket.patchSnapshot { s -> s.copy(config = s.config.copy(volume = v)) }
-                holdUntilMs = System.currentTimeMillis() + 450L
+                holdUntilMs = System.currentTimeMillis() + 500L
             },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .semantics { contentDescription = "canto_volume_fader" },
         )
         Spacer(Modifier.width(8.dp))
         Text(

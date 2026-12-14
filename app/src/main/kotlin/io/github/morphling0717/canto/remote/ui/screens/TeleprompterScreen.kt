@@ -99,13 +99,20 @@ fun TeleprompterScreen(
     val activity = context as? Activity
 
     var hudVisible by remember { mutableStateOf(true) }
+    var hudInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var landscapeLocked by remember { mutableStateOf(false) }
     var screenBrightness by remember { mutableFloatStateOf(-1f) }
     var showBrightnessHud by remember { mutableStateOf(false) }
+    var showZoomHud by remember { mutableStateOf(false) }
     var centerGlyphPulse by remember { mutableLongStateOf(0L) }
     var fontScale by remember(prefs.teleprompterFontScale) { mutableFloatStateOf(prefs.teleprompterFontScale) }
 
     val framePosSecs = remember { mutableFloatStateOf(0f) }
+
+    fun touchHud() {
+        hudVisible = true
+        hudInteractionMs = System.currentTimeMillis()
+    }
 
     BackHandler(enabled = true) { onClose() }
 
@@ -140,6 +147,13 @@ fun TeleprompterScreen(
         }
     }
 
+    LaunchedEffect(showZoomHud, fontScale) {
+        if (showZoomHud) {
+            delay(1600L)
+            showZoomHud = false
+        }
+    }
+
     LaunchedEffect(centerGlyphPulse) {
         if (centerGlyphPulse > 0L) {
             delay(650L)
@@ -164,8 +178,80 @@ fun TeleprompterScreen(
     val artist = if (isExternal) output?.artist.orEmpty() else np?.item?.media?.artist.orEmpty()
     val lyrics = if (isExternal) output?.lyrics.orEmpty() else np?.lyrics.orEmpty()
 
+    // Auto-hide HUD after 4.2s of inactivity while actively playing for distraction-free singing
+    LaunchedEffect(hudVisible, hudInteractionMs, isPlaying) {
+        if (hudVisible && isPlaying) {
+            delay(4200L)
+            hudVisible = false
+        }
+    }
+
     val bgColor = if (prefs.teleprompterOled) Color.Black else Color(0xFF07090D)
     val accentColor = palette.accent
+
+    // Pre-allocate all native Paint & Typeface objects once (ZERO per-frame GC allocations at 120Hz!)
+    val normalTypeface = remember { Typeface.create(Typeface.DEFAULT, Typeface.NORMAL) }
+    val boldTypeface = remember { Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+    val dimPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color(0x5AFFFFFF).toArgb()
+            textAlign = Paint.Align.CENTER
+            typeface = normalTypeface
+        }
+    }
+    val nextLinePaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color(0x5AFFFFFF).toArgb()
+            textAlign = Paint.Align.CENTER
+            typeface = normalTypeface
+        }
+    }
+    val activeBasePaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color(0x4DFFFFFF).toArgb()
+            textAlign = Paint.Align.LEFT
+            typeface = boldTypeface
+        }
+    }
+    val activeGoldPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.LEFT
+            typeface = boldTypeface
+        }
+    }
+    val idleGoldPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = boldTypeface
+        }
+    }
+    val rubyBasePaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color(0x66FFFFFF).toArgb()
+            textAlign = Paint.Align.CENTER
+            typeface = normalTypeface
+        }
+    }
+    val rubyGoldPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = boldTypeface
+        }
+    }
+    val auxPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color(0xB8E6E2D8).toArgb()
+            textAlign = Paint.Align.CENTER
+            typeface = normalTypeface
+        }
+    }
+    val romaPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color(0x88CFD6E3).toArgb()
+            textAlign = Paint.Align.CENTER
+            typeface = normalTypeface
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -176,13 +262,16 @@ fun TeleprompterScreen(
                     if (zoom != 1f) {
                         val next = (fontScale * zoom).coerceIn(0.75f, 1.85f)
                         fontScale = next
+                        showZoomHud = true
                         app.updatePrefs { it.copy(teleprompterFontScale = next) }
                     }
                 }
             }
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onTap = { hudVisible = !hudVisible },
+                    onTap = {
+                        if (hudVisible) hudVisible = false else touchHud()
+                    },
                     onDoubleTap = {
                         app.haptics.commit()
                         app.controlSocket.sendTogglePause()
@@ -191,7 +280,7 @@ fun TeleprompterScreen(
                 )
             },
     ) {
-        // 120Hz Native Canvas Karaoke Stage Surface (supports Mirror mode!)
+        // 120Hz Native Canvas Karaoke Stage Surface (zero allocations, supports Mirror mode!)
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -209,43 +298,23 @@ fun TeleprompterScreen(
             val rubyPx = baseTextPx * 0.40f
             val sidePx = baseTextPx * 0.58f
             val auxPx = baseTextPx * 0.54f
+            val accentArgb = accentColor.toArgb()
+            val shadowArgb = accentColor.copy(alpha = 0.55f).toArgb()
 
-            val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color(0x5AFFFFFF).toArgb()
-                textSize = sidePx
-                textAlign = Paint.Align.CENTER
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-            }
-            val activeBasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color(0x4DFFFFFF).toArgb()
-                textSize = baseTextPx
-                textAlign = Paint.Align.LEFT
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            }
-            val activeGoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = accentColor.toArgb()
-                textSize = baseTextPx
-                textAlign = Paint.Align.LEFT
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                setShadowLayer(12f, 0f, 0f, accentColor.copy(alpha = 0.55f).toArgb())
-            }
-            val rubyBasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color(0x66FFFFFF).toArgb()
-                textSize = rubyPx
-                textAlign = Paint.Align.CENTER
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-            }
-            val rubyGoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = accentColor.toArgb()
-                textSize = rubyPx
-                textAlign = Paint.Align.CENTER
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            }
-            val auxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color(0xB8E6E2D8).toArgb()
-                textSize = auxPx
-                textAlign = Paint.Align.CENTER
-            }
+            dimPaint.textSize = sidePx
+            nextLinePaint.textSize = sidePx
+            activeBasePaint.textSize = baseTextPx
+            activeGoldPaint.color = accentArgb
+            activeGoldPaint.textSize = baseTextPx
+            activeGoldPaint.setShadowLayer(12f, 0f, 0f, shadowArgb)
+            idleGoldPaint.color = accentArgb
+            idleGoldPaint.textSize = sidePx * 1.1f
+            idleGoldPaint.setShadowLayer(12f, 0f, 0f, shadowArgb)
+            rubyBasePaint.textSize = rubyPx
+            rubyGoldPaint.color = accentArgb
+            rubyGoldPaint.textSize = rubyPx
+            auxPaint.textSize = auxPx
+            romaPaint.textSize = auxPx * 0.84f
 
             drawIntoCanvas { canvas ->
                 val nc = canvas.nativeCanvas
@@ -272,8 +341,7 @@ fun TeleprompterScreen(
                 val active = frame.activeLine
                 if (active == null || active.text.isBlank()) {
                     val idleText = if (title.isBlank()) "歌匣 120Hz 无线舞台提词器待命" else "♪ 伴奏进行中 · $title"
-                    val p = Paint(activeGoldPaint).apply { textAlign = Paint.Align.CENTER; textSize = sidePx * 1.1f }
-                    nc.drawText(idleText, cx, cy, p)
+                    nc.drawText(idleText, cx, cy, idleGoldPaint)
                 } else {
                     val tokens = frame.activeTokens
                     val maxLineW = size.width * 0.94f
@@ -328,10 +396,6 @@ fun TeleprompterScreen(
                         subY += auxPx * 1.35f
                     }
                     frame.activeRoma?.takeIf { it.isNotBlank() }?.let { roma ->
-                        val romaPaint = Paint(auxPaint).apply {
-                            color = Color(0x88CFD6E3).toArgb()
-                            textSize = auxPx * 0.84f
-                        }
                         nc.drawText(roma, cx, subY, romaPaint)
                         subY += auxPx * 1.25f
                     }
@@ -340,10 +404,8 @@ fun TeleprompterScreen(
                 // 5. Next 2 Upcoming Lines
                 val nextStartY = subY + sidePx * 0.65f
                 frame.nextLines.forEachIndexed { idx, line ->
-                    val npPaint = Paint(dimPaint).apply {
-                        alpha = if (idx == 0) 115 else 65
-                    }
-                    nc.drawText(line.text, cx, nextStartY + idx * sidePx * 1.55f, npPaint)
+                    nextLinePaint.alpha = if (idx == 0) 115 else 65
+                    nc.drawText(line.text, cx, nextStartY + idx * sidePx * 1.55f, nextLinePaint)
                 }
             }
         }
@@ -395,6 +457,35 @@ fun TeleprompterScreen(
                     fontWeight = FontWeight.Bold,
                 )
             }
+        }
+
+        // Pinch-to-Zoom Live Scale Pill (tap to reset to 100%)
+        AnimatedVisibility(
+            visible = showZoomHud,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 64.dp),
+        ) {
+            Text(
+                text = "字号 ${(fontScale * 100f).roundToInt()}% · 点击复位",
+                color = Color.White,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xCC10131C))
+                    .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                    .clickable {
+                        app.haptics.detent()
+                        fontScale = 1.0f
+                        app.updatePrefs { it.copy(teleprompterFontScale = 1.0f) }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
         }
 
         // Double-Tap Play/Pause Center Flash Glyph
@@ -465,18 +556,22 @@ fun TeleprompterScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         HudTogglePill("横屏", landscapeLocked, Icons.Rounded.ScreenRotation) {
+                            touchHud()
                             app.haptics.detent()
                             landscapeLocked = !landscapeLocked
                         }
                         HudTogglePill("OLED", prefs.teleprompterOled, null) {
+                            touchHud()
                             app.haptics.tick()
                             app.updatePrefs { it.copy(teleprompterOled = !it.teleprompterOled) }
                         }
                         HudTogglePill("镜像", prefs.teleprompterMirror, Icons.Rounded.Flip) {
+                            touchHud()
                             app.haptics.tick()
                             app.updatePrefs { it.copy(teleprompterMirror = !it.teleprompterMirror) }
                         }
                         HudTogglePill("双语", prefs.teleprompterShowAux, Icons.Rounded.Translate) {
+                            touchHud()
                             app.haptics.tick()
                             app.updatePrefs { it.copy(teleprompterShowAux = !it.teleprompterShowAux) }
                         }
@@ -501,6 +596,7 @@ fun TeleprompterScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("本机微调", color = Color(0x99FFFFFF), fontSize = 10.sp)
                         OffsetBtn("-50") {
+                            touchHud()
                             app.haptics.tick()
                             app.updatePrefs { it.copy(localLyricOffsetMs = (it.localLyricOffsetMs - 50).coerceIn(-2000, 2000)) }
                         }
@@ -511,11 +607,13 @@ fun TeleprompterScreen(
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.clickable {
+                                touchHud()
                                 app.haptics.tick()
                                 app.updatePrefs { it.copy(localLyricOffsetMs = 0) }
                             },
                         )
                         OffsetBtn("+50") {
+                            touchHud()
                             app.haptics.tick()
                             app.updatePrefs { it.copy(localLyricOffsetMs = (it.localLyricOffsetMs + 50).coerceIn(-2000, 2000)) }
                         }
@@ -529,6 +627,7 @@ fun TeleprompterScreen(
                                 .clip(CircleShape)
                                 .background(accentColor)
                                 .clickable {
+                                    touchHud()
                                     app.haptics.commit()
                                     app.controlSocket.sendTogglePause()
                                 },
@@ -547,6 +646,7 @@ fun TeleprompterScreen(
                                 .clip(CircleShape)
                                 .background(Color(0x28FFFFFF))
                                 .clickable {
+                                    touchHud()
                                     app.haptics.detent()
                                     app.controlSocket.sendPlayNext()
                                 },

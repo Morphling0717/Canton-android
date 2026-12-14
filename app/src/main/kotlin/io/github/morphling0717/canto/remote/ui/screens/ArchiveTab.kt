@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -67,6 +68,7 @@ fun ArchiveTab(
     app: CantoApplication,
     session: StoredHostSession,
     snapshot: StageSnapshot?,
+    tabState: CantoTabStates,
     onLaunchVinylFlight: (Offset, String?, Boolean) -> Unit,
     onToast: (String) -> Unit,
 ) {
@@ -77,8 +79,6 @@ fun ArchiveTab(
     val activeIdleId = snapshot?.activePlaylistId
     val useIdlePlaylist = snapshot?.config?.useIdlePlaylist ?: true
 
-    var selectedId by remember { mutableStateOf<String?>(null) }
-    var filterText by remember { mutableStateOf("") }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var dialogText by remember { mutableStateOf("") }
@@ -86,12 +86,13 @@ fun ArchiveTab(
     var busySync by remember { mutableStateOf(false) }
 
     LaunchedEffect(playlists, activeIdleId) {
-        if (selectedId == null || playlists.none { it.id == selectedId }) {
-            selectedId = activeIdleId ?: playlists.firstOrNull()?.id
+        if (tabState.archiveSelectedId == null || playlists.none { it.id == tabState.archiveSelectedId }) {
+            tabState.archiveSelectedId = activeIdleId ?: playlists.firstOrNull()?.id
         }
     }
 
-    val currentCrate = playlists.firstOrNull { it.id == selectedId } ?: playlists.firstOrNull()
+    val currentCrate = playlists.firstOrNull { it.id == tabState.archiveSelectedId } ?: playlists.firstOrNull()
+    val filterText = tabState.archiveFilterText
     val filteredItems = remember(currentCrate?.items, filterText) {
         val q = filterText.trim().lowercase()
         val list = currentCrate?.items.orEmpty()
@@ -100,6 +101,18 @@ fun ArchiveTab(
             it.media.title.lowercase().contains(q) || it.media.artist.lowercase().contains(q)
         }
     }
+
+    val themedFieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = palette.accent,
+        unfocusedBorderColor = palette.hairlineStrong,
+        focusedTextColor = palette.inkPrimary,
+        unfocusedTextColor = palette.inkPrimary,
+        focusedContainerColor = palette.surface2,
+        unfocusedContainerColor = palette.surface2,
+        focusedLabelColor = palette.accent,
+        unfocusedLabelColor = palette.inkMuted,
+        cursorColor = palette.accent,
+    )
 
     Column(
         modifier = Modifier
@@ -174,7 +187,7 @@ fun ArchiveTab(
             activeIdleId = activeIdleId,
             resolveCover = { app.resolveCoverUrl(it, 200) },
             onSelect = {
-                selectedId = it.id
+                tabState.archiveSelectedId = it.id
                 confirmDeleteId = null
             },
             onCreateClick = {
@@ -308,10 +321,11 @@ fun ArchiveTab(
                 if (currentCrate.items.size > 4) {
                     OutlinedTextField(
                         value = filterText,
-                        onValueChange = { filterText = it },
-                        placeholder = { Text("册内快速筛选歌名或歌手…", fontSize = 11.sp) },
+                        onValueChange = { tabState.archiveFilterText = it },
+                        placeholder = { Text("册内快速筛选歌名或歌手…", fontSize = 11.sp, color = palette.inkMuted) },
                         singleLine = true,
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.inkMuted, modifier = Modifier.size(16.dp)) },
+                        colors = themedFieldColors,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -438,13 +452,17 @@ fun ArchiveTab(
     if (showCreateDialog) {
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
-            title = { Text("新建曲目册") },
+            containerColor = palette.surface1,
+            titleContentColor = palette.inkPrimary,
+            textContentColor = palette.inkSecondary,
+            title = { Text("新建曲目册", color = palette.inkPrimary) },
             text = {
                 OutlinedTextField(
                     value = dialogText,
                     onValueChange = { dialogText = it.take(36) },
                     label = { Text("曲目册名称") },
                     singleLine = true,
+                    colors = themedFieldColors,
                 )
             },
             confirmButton = {
@@ -457,33 +475,36 @@ fun ArchiveTab(
                         scope.launch {
                             runCatching { app.apiClient.createPlaylist(session, name) }
                                 .onSuccess { created ->
-                                    // Optimistically patch snapshot & auto-select newly created crate
                                     app.controlSocket.patchSnapshot { s ->
                                         val exists = s.savedPlaylists.any { it.id == created.id }
                                         if (exists) s else s.copy(savedPlaylists = s.savedPlaylists + created)
                                     }
-                                    selectedId = created.id
+                                    tabState.archiveSelectedId = created.id
                                     onToast("已创建曲目册「${created.name}」")
                                 }
                                 .onFailure { onToast(it.message ?: "创建失败") }
                         }
                     },
-                ) { Text("创建") }
+                ) { Text("创建", color = palette.accent) }
             },
-            dismissButton = { TextButton(onClick = { showCreateDialog = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { showCreateDialog = false }) { Text("取消", color = palette.inkSecondary) } },
         )
     }
 
     if (showRenameDialog && currentCrate != null) {
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
-            title = { Text("重命名曲目册") },
+            containerColor = palette.surface1,
+            titleContentColor = palette.inkPrimary,
+            textContentColor = palette.inkSecondary,
+            title = { Text("重命名曲目册", color = palette.inkPrimary) },
             text = {
                 OutlinedTextField(
                     value = dialogText,
                     onValueChange = { dialogText = it.take(36) },
                     label = { Text("新名称") },
                     singleLine = true,
+                    colors = themedFieldColors,
                 )
             },
             confirmButton = {
@@ -501,9 +522,9 @@ fun ArchiveTab(
                                 .onSuccess { onToast("已重命名为「$name」") }
                         }
                     },
-                ) { Text("保存") }
+                ) { Text("保存", color = palette.accent) }
             },
-            dismissButton = { TextButton(onClick = { showRenameDialog = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { showRenameDialog = false }) { Text("取消", color = palette.inkSecondary) } },
         )
     }
 }

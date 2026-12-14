@@ -64,7 +64,7 @@ val CANTO_SEARCH_PROVIDERS = listOf(
 fun ShortwaveDial(
     selectedProvider: String,
     onSelect: (String) -> Unit,
-    haptics: CantoHaptics,
+    haptics: CantoHaptics? = null,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalCantoPalette.current
@@ -175,7 +175,7 @@ fun ShortwaveDial(
                         )
                         .clickable {
                             if (!selected) {
-                                haptics.tick()
+                                haptics?.tick()
                                 onSelect(prov.id)
                             }
                         }

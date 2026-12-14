@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
     private var hwVolHudPulse by mutableLongStateOf(0L)
     private var hwVolLevel by mutableFloatStateOf(0.5f)
     private var hwVolMuted by mutableStateOf(false)
+    private var teleprompterActive by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,8 +50,9 @@ class MainActivity : ComponentActivity() {
             ) { }
 
             // Dynamic status bar & nav bar icon contrast for Nocturne <-> Playbill
-            LaunchedEffect(prefs.isPlaybillTheme) {
-                if (prefs.isPlaybillTheme) {
+            // Always force dark (light icons) while fullscreen OLED Teleprompter is open!
+            LaunchedEffect(prefs.isPlaybillTheme, teleprompterActive) {
+                if (prefs.isPlaybillTheme && !teleprompterActive) {
                     enableEdgeToEdge(
                         statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
                         navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
@@ -105,6 +107,7 @@ class MainActivity : ComponentActivity() {
                         hwVolHudPulse = hwVolHudPulse,
                         hwVolLevel = hwVolLevel,
                         hwVolMuted = hwVolMuted,
+                        onTeleprompterOpenChange = { teleprompterActive = it },
                     )
                 }
             }

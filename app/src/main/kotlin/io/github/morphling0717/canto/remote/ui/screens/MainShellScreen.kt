@@ -38,13 +38,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,10 +61,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.morphling0717.canto.remote.CantoApplication
 import io.github.morphling0717.canto.remote.core.design.CantoFluidBackdrop
 import io.github.morphling0717.canto.remote.core.design.LocalCantoPalette
 import io.github.morphling0717.canto.remote.core.design.rememberGyroTiltState
+import io.github.morphling0717.canto.remote.core.model.EffectModInfo
+import io.github.morphling0717.canto.remote.core.model.MediaInfo
+import io.github.morphling0717.canto.remote.core.model.QueueItem
 import io.github.morphling0717.canto.remote.core.model.StoredHostSession
 import io.github.morphling0717.canto.remote.core.network.RemoteConnState
 import io.github.morphling0717.canto.remote.ui.components.CantoMainTab
@@ -75,6 +84,32 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+@Stable
+class CantoTabStates {
+    // 01 Stage
+    var stageSubTabIndex by mutableIntStateOf(0)
+    var stageQueueSection by mutableIntStateOf(0)
+    var stageHistory by mutableStateOf<List<QueueItem>>(emptyList())
+
+    // 02 Request
+    var requestProvider by mutableStateOf("all")
+    var requestQuery by mutableStateOf("")
+    var requestResults by mutableStateOf<List<MediaInfo>>(emptyList())
+    var requestSearchError by mutableStateOf<String?>(null)
+    var requestTargetCrateId by mutableStateOf<String?>(null)
+
+    // 03 Archive
+    var archiveSelectedId by mutableStateOf<String?>(null)
+    var archiveFilterText by mutableStateOf("")
+
+    // 04 Darkroom
+    var darkroomChannel by mutableIntStateOf(0)
+    var darkroomMonitorCollapsed by mutableStateOf(false)
+    var darkroomEngineFilter by mutableStateOf("ALL")
+    var darkroomHostFonts by mutableStateOf<List<String>>(emptyList())
+    var darkroomEffectMods by mutableStateOf<List<EffectModInfo>>(emptyList())
+}
+
 @Composable
 fun MainShellScreen(
     app: CantoApplication,
@@ -82,9 +117,13 @@ fun MainShellScreen(
     hwVolHudPulse: Long,
     hwVolLevel: Float,
     hwVolMuted: Boolean,
+    onTeleprompterOpenChange: (Boolean) -> Unit = {},
 ) {
     val palette = LocalCantoPalette.current
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val saveableStateHolder = rememberSaveableStateHolder()
+    val tabStates = remember(session.hostId) { CantoTabStates() }
 
     val prefs by app.prefs.collectAsState()
     val snapshot by app.controlSocket.snapshot.collectAsState()
@@ -97,8 +136,25 @@ fun MainShellScreen(
 
     var activeTab by remember { mutableStateOf(CantoMainTab.STAGE) }
     var teleprompterOpen by remember { mutableStateOf(false) }
+    var isAppForeground by remember { mutableStateOf(true) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
     var confirmUnpair by remember { mutableStateOf(false) }
+
+    LaunchedEffect(teleprompterOpen) {
+        onTeleprompterOpenChange(teleprompterOpen)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> isAppForeground = true
+                Lifecycle.Event.ON_STOP -> isAppForeground = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // 5-tap hidden diagnostics trigger
     var brandTapCount by remember { mutableIntStateOf(0) }
@@ -146,8 +202,8 @@ fun MainShellScreen(
         }
     }
 
-    // Manage Spectrum WebSocket lifecycle (only active when visualizers are visible and Eco is off)
-    val needSpectrum = !prefs.ecoMode && !teleprompterOpen &&
+    // Manage Spectrum WebSocket lifecycle (auto-suspends when backgrounded, Eco is on, or Teleprompter open)
+    val needSpectrum = isAppForeground && !prefs.ecoMode && !teleprompterOpen &&
         (activeTab == CantoMainTab.STAGE || activeTab == CantoMainTab.DARKROOM)
     LaunchedEffect(session, needSpectrum) {
         app.spectrumSocket.setActive(session, needSpectrum)
@@ -157,7 +213,7 @@ fun MainShellScreen(
     }
 
     val gyroTilt = rememberGyroTiltState(
-        enabled = !prefs.ecoMode && !teleprompterOpen && activeTab == CantoMainTab.STAGE,
+        enabled = isAppForeground && !prefs.ecoMode && !teleprompterOpen && activeTab == CantoMainTab.STAGE,
     )
 
     val output = snapshot?.stageOutput
@@ -168,6 +224,17 @@ fun MainShellScreen(
     val liveLyric = clockTick?.lyricNow?.now?.text?.takeIf { it.isNotBlank() }
         ?: if (isExt) output?.lyricNow?.now?.text.orEmpty() else np?.lyricNow?.now?.text.orEmpty()
     val miniCover = app.resolveCoverUrl(if (isExt) output?.coverUrl else np?.item?.media?.cover?.url, 200)
+    val totalDurSecs = (if (isExt) output?.durationSecs else np?.durationSecs)?.coerceAtLeast(0.0) ?: 0.0
+
+    var miniProgressFraction by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(activeTab, isAppForeground, totalDurSecs, trackTitle) {
+        if (activeTab == CantoMainTab.STAGE || !isAppForeground || totalDurSecs <= 0.5) return@LaunchedEffect
+        while (true) {
+            val pos = app.controlSocket.syncClock.sample(prefs.localLyricOffsetMs)
+            miniProgressFraction = (pos / totalDurSecs).toFloat().coerceIn(0f, 1f)
+            delay(250L)
+        }
+    }
 
     fun launchVinyl(start: Offset, cover: String?, isPlayNow: Boolean) {
         val id = System.nanoTime()
@@ -181,7 +248,7 @@ fun MainShellScreen(
             spectrumSocket = app.spectrumSocket,
             isPlaying = isPlaying,
             ecoMode = prefs.ecoMode,
-            suspended = teleprompterOpen,
+            suspended = teleprompterOpen || !isAppForeground,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -251,6 +318,11 @@ fun MainShellScreen(
                             fontFamily = FontFamily.Monospace,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable {
+                                app.haptics.tick()
+                                app.controlSocket.triggerSyncBurst()
+                                toastMessage = "已触发局域网 NTP 时钟重校准"
+                            },
                         )
                     }
                 }
@@ -341,39 +413,47 @@ fun MainShellScreen(
                 }
             }
 
-            // Tab Body (active tab fills remaining space; dock floats above bottom padding)
+            // Tab Body with SaveableStateHolder + hoisted tab state preservation (zero lost queries/scroll!)
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                when (activeTab) {
-                    CantoMainTab.STAGE -> StageTab(
-                        app = app,
-                        session = session,
-                        snapshot = snapshot,
-                        gyroTilt = gyroTilt,
-                        ecoMode = prefs.ecoMode,
-                        localLyricOffsetMs = prefs.localLyricOffsetMs,
-                        onOpenTeleprompter = { teleprompterOpen = true },
-                        onToast = { toastMessage = it },
-                    )
-                    CantoMainTab.REQUEST -> RequestTab(
-                        app = app,
-                        session = session,
-                        snapshot = snapshot,
-                        onLaunchVinylFlight = ::launchVinyl,
-                        onToast = { toastMessage = it },
-                    )
-                    CantoMainTab.ARCHIVE -> ArchiveTab(
-                        app = app,
-                        session = session,
-                        snapshot = snapshot,
-                        onLaunchVinylFlight = ::launchVinyl,
-                        onToast = { toastMessage = it },
-                    )
-                    CantoMainTab.DARKROOM -> DarkroomTab(
-                        app = app,
-                        session = session,
-                        snapshot = snapshot,
-                        onToast = { toastMessage = it },
-                    )
+                saveableStateHolder.SaveableStateProvider(activeTab) {
+                    when (activeTab) {
+                        CantoMainTab.STAGE -> StageTab(
+                            app = app,
+                            session = session,
+                            snapshot = snapshot,
+                            tabState = tabStates,
+                            gyroTilt = gyroTilt,
+                            ecoMode = prefs.ecoMode,
+                            isForeground = isAppForeground && !teleprompterOpen,
+                            localLyricOffsetMs = prefs.localLyricOffsetMs,
+                            onNavigateToRequest = { activeTab = CantoMainTab.REQUEST },
+                            onOpenTeleprompter = { teleprompterOpen = true },
+                            onToast = { toastMessage = it },
+                        )
+                        CantoMainTab.REQUEST -> RequestTab(
+                            app = app,
+                            session = session,
+                            snapshot = snapshot,
+                            tabState = tabStates,
+                            onLaunchVinylFlight = ::launchVinyl,
+                            onToast = { toastMessage = it },
+                        )
+                        CantoMainTab.ARCHIVE -> ArchiveTab(
+                            app = app,
+                            session = session,
+                            snapshot = snapshot,
+                            tabState = tabStates,
+                            onLaunchVinylFlight = ::launchVinyl,
+                            onToast = { toastMessage = it },
+                        )
+                        CantoMainTab.DARKROOM -> DarkroomTab(
+                            app = app,
+                            session = session,
+                            snapshot = snapshot,
+                            tabState = tabStates,
+                            onToast = { toastMessage = it },
+                        )
+                    }
                 }
             }
         }
@@ -390,8 +470,13 @@ fun MainShellScreen(
             liveLyricLine = liveLyric,
             coverUrl = miniCover,
             isPlaying = isPlaying,
+            progressFraction = miniProgressFraction,
             onTogglePlay = { app.controlSocket.sendTogglePause() },
             onNext = { app.controlSocket.sendPlayNext() },
+            onReplay = {
+                app.controlSocket.sendReplay()
+                toastMessage = "已重播当前曲目"
+            },
             onOpenTeleprompter = { teleprompterOpen = true },
             haptics = app.haptics,
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -462,7 +547,10 @@ fun MainShellScreen(
     if (showDiagDialog) {
         AlertDialog(
             onDismissRequest = { showDiagDialog = false },
-            title = { Text("歌匣无线工程诊断台") },
+            containerColor = palette.surface1,
+            titleContentColor = palette.inkPrimary,
+            textContentColor = palette.inkSecondary,
+            title = { Text("歌匣无线工程诊断台", color = palette.inkPrimary) },
             text = {
                 Column(
                     modifier = Modifier

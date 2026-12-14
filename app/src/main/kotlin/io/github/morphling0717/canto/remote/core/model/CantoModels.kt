@@ -229,7 +229,7 @@ data class LyricsWidgetConfig(
     @SerialName("effect_style") val effectStyle: String = "karaoke_sweep",
     @SerialName("show_roma") val showRoma: Boolean = true,
     @SerialName("show_furigana") val showFurigana: Boolean = true,
-    @SerialName("stroke_width") val strokeWidth: Double = 2.0,
+    @SerialName("stroke_width") val strokeWidth: Int = 2,
     @SerialName("active_glow") val activeGlow: Boolean = true,
 )
 
@@ -298,7 +298,7 @@ data class OverlayConfig(
     @SerialName("title_font_scale") val titleFontScale: Double = 1.0,
     @SerialName("card_width") val cardWidth: Int = 480,
     @SerialName("show_marquee") val showMarquee: Boolean = false,
-    @SerialName("marquee_speed") val marqueeSpeed: Double = 1.0,
+    @SerialName("marquee_speed") val marqueeSpeed: Int = 26,
     @SerialName("marquee_font_size") val marqueeFontSize: Int = 14,
     @SerialName("marquee_custom_text") val marqueeCustomText: String = "",
     @SerialName("font_family") val fontFamily: String = "",

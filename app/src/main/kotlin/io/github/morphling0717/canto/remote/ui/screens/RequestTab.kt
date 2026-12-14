@@ -74,6 +74,7 @@ fun RequestTab(
     app: CantoApplication,
     session: StoredHostSession,
     snapshot: StageSnapshot?,
+    tabState: CantoTabStates,
     onLaunchVinylFlight: (Offset, String?, Boolean) -> Unit,
     onToast: (String) -> Unit,
 ) {
@@ -82,35 +83,36 @@ fun RequestTab(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
-    var provider by remember { mutableStateOf("all") }
-    var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<MediaInfo>>(emptyList()) }
+    val provider = tabState.requestProvider
+    val query = tabState.requestQuery
+    val results = tabState.requestResults
+    val searchError = tabState.requestSearchError
     var searching by remember { mutableStateOf(false) }
-    var searchError by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
 
     val playlists = snapshot?.savedPlaylists.orEmpty()
-    var targetCrateId by remember(playlists.size) {
-        mutableStateOf(snapshot?.activePlaylistId ?: playlists.firstOrNull()?.id)
-    }
+    val targetCrateId = tabState.requestTargetCrateId
+        ?.takeIf { id -> playlists.any { it.id == id } }
+        ?: snapshot?.activePlaylistId
+        ?: playlists.firstOrNull()?.id
 
     val looksLikePlaylistLink = remember(query) { PLAYLIST_URL_REGEX.containsMatchIn(query.trim()) }
 
-    fun performSearch(targetProvider: String = provider) {
-        val clean = query.trim()
+    fun performSearch(targetProvider: String = tabState.requestProvider) {
+        val clean = tabState.requestQuery.trim()
         if (clean.isBlank()) return
         keyboardController?.hide()
         focusManager.clearFocus()
         scope.launch {
             searching = true
-            searchError = null
+            tabState.requestSearchError = null
             runCatching {
                 app.apiClient.search(session, targetProvider, clean, page = 1, size = 25)
             }.onSuccess {
-                results = it
-                if (it.isEmpty()) searchError = "未找到匹配曲目，可切换短波波段重试"
+                tabState.requestResults = it
+                if (it.isEmpty()) tabState.requestSearchError = "未找到匹配曲目，可切换短波波段重试"
             }.onFailure { err ->
-                searchError = err.message ?: "搜索失败"
+                tabState.requestSearchError = err.message ?: "搜索失败"
             }
             searching = false
         }
@@ -165,8 +167,8 @@ fun RequestTab(
         ) {
             OutlinedTextField(
                 value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("搜歌名 / 歌手 / BV号 / 粘贴歌单链接", fontSize = 12.sp) },
+                onValueChange = { tabState.requestQuery = it },
+                placeholder = { Text("搜歌名 / 歌手 / BV号 / 歌单链接", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp)) },
                 trailingIcon = {
@@ -175,7 +177,7 @@ fun RequestTab(
                             Icons.Rounded.Clear,
                             contentDescription = "清空",
                             tint = palette.inkMuted,
-                            modifier = Modifier.size(18.dp).clickable { query = "" },
+                            modifier = Modifier.size(18.dp).clickable { tabState.requestQuery = "" },
                         )
                     }
                 },
@@ -244,7 +246,7 @@ fun RequestTab(
                                 }
                                     .onSuccess {
                                         onToast("外部歌单导入成功！")
-                                        query = ""
+                                        tabState.requestQuery = ""
                                     }
                                     .onFailure { onToast(it.message ?: "导入失败") }
                                 importing = false
@@ -268,7 +270,7 @@ fun RequestTab(
                                     }
                                         .onSuccess {
                                             onToast("已追加至「${selCrate.name}」")
-                                            query = ""
+                                            tabState.requestQuery = ""
                                         }
                                         .onFailure { onToast(it.message ?: "导入失败") }
                                     importing = false
@@ -285,8 +287,8 @@ fun RequestTab(
         ShortwaveDial(
             selectedProvider = provider,
             onSelect = { next ->
-                provider = next
-                if (query.isNotBlank()) performSearch(next)
+                tabState.requestProvider = next
+                if (tabState.requestQuery.isNotBlank()) performSearch(next)
             },
             haptics = app.haptics,
         )
@@ -310,7 +312,7 @@ fun RequestTab(
                         .clickable {
                             app.haptics.tick()
                             val idx = playlists.indexOfFirst { it.id == activeCrate.id }
-                            targetCrateId = playlists[(idx + 1) % playlists.size].id
+                            tabState.requestTargetCrateId = playlists[(idx + 1) % playlists.size].id
                         }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
