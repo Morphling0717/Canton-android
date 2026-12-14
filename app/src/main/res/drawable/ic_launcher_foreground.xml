@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <!-- Scaled cleanly inside Android adaptive icon 66% safe zone -->
+    <group
+        android:pivotX="256"
+        android:pivotY="256"
+        android:scaleX="0.68"
+        android:scaleY="0.68">
+        <!-- Peeking C-shaped vinyl disc -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M420.59,165.48 A154,154 0 1,0 420.59,346.52 L362.34,304.20 A82,82 0 1,1 362.34,207.80 Z" />
+        <!-- Vinyl grooves -->
+        <path
+            android:strokeColor="#090B0E"
+            android:strokeWidth="7.5"
+            android:pathData="M407.94,186.05 A132,132 0 1,0 407.94,325.95" />
+        <path
+            android:strokeColor="#090B0E"
+            android:strokeWidth="6"
+            android:pathData="M389.53,202.00 A108,108 0 1,0 389.53,310.00" />
+        <!-- Signal Red center label -->
+        <path
+            android:fillColor="#E62E26"
+            android:pathData="M296,210 A46,46 0 1,0 296,302 A46,46 0 1,0 296,210 Z" />
+        <!-- Spindle hole -->
+        <path
+            android:fillColor="#090B0E"
+            android:pathData="M296,243 A13,13 0 1,0 296,269 A13,13 0 1,0 296,243 Z" />
+        <!-- Left sleeve gap knockout -->
+        <path
+            android:fillColor="#090B0E"
+            android:pathData="M86,76 H228 Q250,76 250,98 V414 Q250,436 228,436 H86 Q64,436 64,414 V98 Q64,76 86,76 Z" />
+        <!-- White acrylic song-box sleeve -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M84,84 H210 Q230,84 230,104 V222 A34,34 0 0,0 230,290 V408 Q230,428 210,428 H84 Q64,428 64,408 V104 Q64,84 84,84 Z" />
+        <!-- Japanese Obi Signal Red spine -->
+        <path
+            android:fillColor="#E62E26"
+            android:pathData="M84,84 H112 V428 H84 Q64,428 64,408 V104 Q64,84 84,84 Z" />
+        <!-- Spine seam -->
+        <path
+            android:strokeColor="#090B0E"
+            android:strokeWidth="6.5"
+            android:pathData="M112,84 L112,428" />
+        <!-- Spine white slot & dot -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M86,122 H90 Q93,122 93,125 V161 Q93,164 90,164 H86 Q83,164 83,161 V125 Q83,122 86,122 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M88,382 A6,6 0 1,0 88,394 A6,6 0 1,0 88,382 Z" />
+    </group>
+</vector>
