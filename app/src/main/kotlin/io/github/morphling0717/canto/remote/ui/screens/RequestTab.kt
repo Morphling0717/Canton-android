@@ -46,6 +46,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -77,6 +79,8 @@ fun RequestTab(
 ) {
     val palette = LocalCantoPalette.current
     val scope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     var provider by remember { mutableStateOf("all") }
     var query by remember { mutableStateOf("") }
@@ -95,6 +99,8 @@ fun RequestTab(
     fun performSearch(targetProvider: String = provider) {
         val clean = query.trim()
         if (clean.isBlank()) return
+        keyboardController?.hide()
+        focusManager.clearFocus()
         scope.launch {
             searching = true
             searchError = null
@@ -136,6 +142,7 @@ fun RequestTab(
         scope.launch {
             runCatching {
                 app.apiClient.addMediaToPlaylist(session, crate.id, media)
+                app.controlSocket.refreshSnapshot(force = true)
             }.onSuccess {
                 onToast("已收入曲目册「${crate.name}」")
             }.onFailure { err ->
@@ -231,7 +238,10 @@ fun RequestTab(
                             app.haptics.commit()
                             scope.launch {
                                 importing = true
-                                runCatching { app.apiClient.importPlaylist(session, query.trim(), null, createNew = true) }
+                                runCatching {
+                                    app.apiClient.importPlaylist(session, query.trim(), playlistId = null)
+                                    app.controlSocket.refreshSnapshot(force = true)
+                                }
                                     .onSuccess {
                                         onToast("外部歌单导入成功！")
                                         query = ""
@@ -252,7 +262,10 @@ fun RequestTab(
                                 app.haptics.commit()
                                 scope.launch {
                                     importing = true
-                                    runCatching { app.apiClient.importPlaylist(session, query.trim(), selCrate.id, createNew = false) }
+                                    runCatching {
+                                        app.apiClient.importPlaylist(session, query.trim(), playlistId = selCrate.id)
+                                        app.controlSocket.refreshSnapshot(force = true)
+                                    }
                                         .onSuccess {
                                             onToast("已追加至「${selCrate.name}」")
                                             query = ""
@@ -324,8 +337,8 @@ fun RequestTab(
                         haptics = app.haptics,
                         rightLabel = "入队",
                         leftLabel = "插播",
-                        onSwipeRight = { doEnqueue(media, if (isBvVideo) "video" else "audio_only", false, rowCenter) },
-                        onSwipeLeft = { doEnqueue(media, if (isBvVideo) "video" else "audio_only", true, rowCenter) },
+                        onSwipeRight = { doEnqueue(media, if (isBvVideo) "video_stage" else "audio_only", false, rowCenter) },
+                        onSwipeLeft = { doEnqueue(media, if (isBvVideo) "video_stage" else "audio_only", true, rowCenter) },
                     ) {
                         Row(
                             modifier = Modifier
@@ -376,7 +389,7 @@ fun RequestTab(
                             Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (isBvVideo) {
                                     MiniActionBtn("音播", false) { doEnqueue(media, "audio_only", false, rowCenter) }
-                                    MiniActionBtn("影播", true) { doEnqueue(media, "video", false, rowCenter) }
+                                    MiniActionBtn("影播", true) { doEnqueue(media, "video_stage", false, rowCenter) }
                                 } else {
                                     Box(
                                         modifier = Modifier

@@ -185,7 +185,7 @@ fun TeleprompterScreen(
                     onTap = { hudVisible = !hudVisible },
                     onDoubleTap = {
                         app.haptics.commit()
-                        app.controlSocket.sendSimpleCmd("toggle_pause")
+                        app.controlSocket.sendTogglePause()
                         centerGlyphPulse = System.currentTimeMillis()
                     },
                 )
@@ -530,7 +530,7 @@ fun TeleprompterScreen(
                                 .background(accentColor)
                                 .clickable {
                                     app.haptics.commit()
-                                    app.controlSocket.sendSimpleCmd("toggle_pause")
+                                    app.controlSocket.sendTogglePause()
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -548,7 +548,7 @@ fun TeleprompterScreen(
                                 .background(Color(0x28FFFFFF))
                                 .clickable {
                                     app.haptics.detent()
-                                    app.controlSocket.sendSimpleCmd("next")
+                                    app.controlSocket.sendPlayNext()
                                 },
                             contentAlignment = Alignment.Center,
                         ) {

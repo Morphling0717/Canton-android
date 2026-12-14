@@ -134,10 +134,10 @@ class CantoApiClient(
         postJson(session, "/api/audio/device", payload)
     }
 
-    suspend fun reorderQueue(session: StoredHostSession, id: String, toIndex: Int) {
+    suspend fun reorderQueue(session: StoredHostSession, fromIndex: Int, toIndex: Int) {
         val payload = buildJsonObject {
-            put("id", id)
-            put("to_index", toIndex)
+            put("from", fromIndex)
+            put("to", toIndex)
         }.toString()
         postJson(session, "/api/queue/reorder", payload)
     }
@@ -186,14 +186,12 @@ class CantoApiClient(
         session: StoredHostSession,
         uri: String,
         playlistId: String? = null,
-        createNew: Boolean = false,
     ): String = postJson(
         session,
         "/api/playlists/import",
         buildJsonObject {
             put("uri", uri)
             if (!playlistId.isNullOrBlank()) put("playlist_id", playlistId)
-            put("create_new", createNew)
         }.toString(),
     )
 
@@ -203,11 +201,10 @@ class CantoApiClient(
     suspend fun syncNetEaseDaily(session: StoredHostSession): String =
         postJson(session, "/api/playlists/sync_netease_daily", "{}")
 
-    suspend fun playPlaylistItem(session: StoredHostSession, playlistId: String, itemId: String, playNow: Boolean) {
+    suspend fun playPlaylistItem(session: StoredHostSession, playlistId: String, itemId: String) {
         val payload = buildJsonObject {
             put("playlist_id", playlistId)
             put("item_id", itemId)
-            put("play_now", playNow)
         }.toString()
         postJson(session, "/api/playlists/play_item", payload)
     }

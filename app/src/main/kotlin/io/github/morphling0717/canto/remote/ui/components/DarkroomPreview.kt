@@ -67,24 +67,28 @@ data class FoliaEffectPreset(
 )
 
 val CANTO_FOLIA_PRESETS = listOf(
-    FoliaEffectPreset("fume", "浮烟", "Fume", "GLSL", 0xFFDFB05B, 0xFF38BDF8),
-    FoliaEffectPreset("aurora_silk", "极光丝幕", "Aurora Silk", "GLSL", 0xFF34D399, 0xFF818CF8),
-    FoliaEffectPreset("halo", "光晕日蚀", "Solar Halo", "GLSL", 0xFFF59E0B, 0xFFFB7185),
-    FoliaEffectPreset("velvet_wave", "丝绒波澜", "Velvet Wave", "GLSL", 0xFFC084FC, 0xFF38BDF8),
-    FoliaEffectPreset("starfield", "星渊跃迁", "Starfield", "Pixi", 0xFF60A5FA, 0xFFFDE68A),
-    FoliaEffectPreset("firefly_stage", "流萤夜台", "Firefly Stage", "Pixi", 0xFFEAB308, 0xFF2DD4BF),
-    FoliaEffectPreset("rain_glass", "雨窗霓虹", "Rain Glass", "GLSL", 0xFF38BDF8, 0xFFF472B6),
-    FoliaEffectPreset("sakura_drift", "落樱吹雪", "Sakura Drift", "Pixi", 0xFFF9A8D4, 0xFFFDE68A),
-    FoliaEffectPreset("prism_refract", "棱镜折射", "Prism", "GLSL", 0xFF22D3EE, 0xFFE879F9),
-    FoliaEffectPreset("ink_wash", "水墨晕染", "Ink Wash", "GLSL", 0xFFD6D3D1, 0xFFDFB05B),
-    FoliaEffectPreset("cyber_grid", "赛博地平线", "Cyber Grid", "GLSL", 0xFFEC4899, 0xFF06B6D4),
-    FoliaEffectPreset("vinyl_grooves", "黑胶纹浪", "Vinyl Grooves", "Canvas", 0xFFDFB05B, 0xFF94A3B8),
-    FoliaEffectPreset("partita", "帕蒂塔乐章", "Partita", "Canvas", 0xFFFBBF24, 0xFFF43F5E),
-    FoliaEffectPreset("diorama", "微缩剧场", "Diorama", "Pixi", 0xFF4ADE80, 0xFF60A5FA),
-    FoliaEffectPreset("paper_cut", "剪纸戏台", "Paper Cut", "Canvas", 0xFFFB923C, 0xFFFEF08A),
-    FoliaEffectPreset("kinetic_type", "动态排版", "Kinetic Type", "Canvas", 0xFFF8FAFC, 0xFFDFB05B),
-    FoliaEffectPreset("crt_phosphor", "CRT 荧光", "Phosphor CRT", "GLSL", 0xFF4ADE80, 0xFF22D3EE),
-    FoliaEffectPreset("minimal_veil", "极简薄纱", "Minimal Veil", "Canvas", 0xFFE2E8F0, 0xFF94A3B8),
+    // Canvas 2D (4)
+    FoliaEffectPreset("fume", "浮名", "Fume", "Canvas", 0xFFF5B95F, 0xFF38BDF8),
+    FoliaEffectPreset("cadenza", "心象", "Cadenza", "Canvas", 0xFF38BDF8, 0xFF818CF8),
+    FoliaEffectPreset("pendolo", "时计", "Pendolo", "Canvas", 0xFFFB923C, 0xFFFDE047),
+    FoliaEffectPreset("monet", "莫奈", "Monet", "Canvas", 0xFF60A5FA, 0xFF34D399),
+    // PixiJS 8 (4)
+    FoliaEffectPreset("sonnet", "商籁", "Sonnet", "Pixi", 0xFFF472B6, 0xFFFDE68A),
+    FoliaEffectPreset("tempera", "凝彩", "Tempera", "Pixi", 0xFFE879F9, 0xFF38BDF8),
+    FoliaEffectPreset("lumiere", "绘光", "Lumiere", "Pixi", 0xFFFDE047, 0xFFFB923C),
+    FoliaEffectPreset("hanabi", "花火", "Hanabi", "Pixi", 0xFFFB7185, 0xFFF5B95F),
+    // WebGL & Three.js 3D (4)
+    FoliaEffectPreset("nebbia", "雾笺", "Nebbia", "3D", 0xFF22D3EE, 0xFF818CF8),
+    FoliaEffectPreset("metaphor", "隐喻", "Metaphor", "3D", 0xFFA78BFA, 0xFF38BDF8),
+    FoliaEffectPreset("machi", "町景", "Machi", "3D", 0xFFF43F5E, 0xFF22D3EE),
+    FoliaEffectPreset("diorama", "镜台", "Diorama", "3D", 0xFFF59E0B, 0xFF4ADE80),
+    // DOM 极速 (6)
+    FoliaEffectPreset("classic", "流光", "Luminous", "DOM", 0xFF34D399, 0xFF60A5FA),
+    FoliaEffectPreset("partita", "云阶", "Partita", "DOM", 0xFF2DD4BF, 0xFFF472B6),
+    FoliaEffectPreset("tilt", "倾诉", "Tilt", "DOM", 0xFF818CF8, 0xFFF5B95F),
+    FoliaEffectPreset("claddagh", "回环", "Claddagh", "DOM", 0xFFC084FC, 0xFF38BDF8),
+    FoliaEffectPreset("cappella", "群唱", "Cappella", "DOM", 0xFF4ADE80, 0xFFFDE047),
+    FoliaEffectPreset("still", "静止", "Still", "DOM", 0xFF94A3B8, 0xFFE2E8F0),
 )
 
 fun parseHexColor(hex: String, fallback: Color): Color {
@@ -198,7 +202,7 @@ private fun BoardPreview(
     coverUrl: String?,
 ) {
     val accent = parseHexColor(overlay.accentColor, Color(0xFFDFB05B))
-    val isLightSkin = overlay.theme == "minimal_light" || overlay.theme == "playbill"
+    val isLightSkin = overlay.theme == "sakura" || overlay.theme == "glass"
     val cardBg = if (isLightSkin) Color(0xFFF4F1EA) else Color(0xFF141822)
     val fg = if (isLightSkin) Color(0xFF1A1815) else Color(0xFFF4F1EA)
     val sub = if (isLightSkin) Color(0xFF5C574D) else Color(0xFF9DA3B0)
@@ -578,7 +582,7 @@ fun EffectArtSignature(
         )
 
         when (presetId) {
-            "halo", "vinyl_grooves", "partita" -> {
+            "pendolo", "claddagh", "hanabi", "diorama" -> {
                 val c = Offset(size.width * 0.5f, size.height * 0.5f)
                 for (r in 1..4) {
                     drawCircle(
@@ -589,7 +593,7 @@ fun EffectArtSignature(
                     )
                 }
             }
-            "cyber_grid", "crt_phosphor", "prism_refract" -> {
+            "machi", "metaphor", "nebbia", "tilt" -> {
                 val rows = 5
                 for (i in 1..rows) {
                     val y = size.height * (0.35f + i * 0.12f)

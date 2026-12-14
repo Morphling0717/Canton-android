@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +65,10 @@ fun SwipeableTrackRow(
     val offsetX = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var crossed by remember { mutableStateOf(false) }
+
+    val latestSwipeRight by rememberUpdatedState(onSwipeRight)
+    val latestSwipeLeft by rememberUpdatedState(onSwipeLeft)
+    val latestHaptics by rememberUpdatedState(haptics)
 
     Box(
         modifier = modifier
@@ -109,17 +114,18 @@ fun SwipeableTrackRow(
         Box(
             modifier = Modifier
                 .offset { IntOffset(offsetX.value.roundToInt(), 0) }
-                .pointerInput(onSwipeRight, onSwipeLeft) {
-                    if (onSwipeRight == null && onSwipeLeft == null) return@pointerInput
+                .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
                             val cur = offsetX.value
-                            if (cur >= thresholdPx && onSwipeRight != null) {
-                                haptics?.commit()
-                                onSwipeRight()
-                            } else if (cur <= -thresholdPx && onSwipeLeft != null) {
-                                haptics?.warning()
-                                onSwipeLeft()
+                            val rightCb = latestSwipeRight
+                            val leftCb = latestSwipeLeft
+                            if (cur >= thresholdPx && rightCb != null) {
+                                latestHaptics?.commit()
+                                rightCb()
+                            } else if (cur <= -thresholdPx && leftCb != null) {
+                                latestHaptics?.warning()
+                                leftCb()
                             }
                             crossed = false
                             scope.launch {
@@ -134,13 +140,16 @@ fun SwipeableTrackRow(
                             scope.launch { offsetX.animateTo(0f) }
                         },
                         onHorizontalDrag = { _, dragAmount ->
-                            val minAllowed = if (onSwipeLeft != null) -maxSwipePx else 0f
-                            val maxAllowed = if (onSwipeRight != null) maxSwipePx else 0f
+                            val hasRight = latestSwipeRight != null
+                            val hasLeft = latestSwipeLeft != null
+                            if (!hasRight && !hasLeft) return@detectHorizontalDragGestures
+                            val minAllowed = if (hasLeft) -maxSwipePx else 0f
+                            val maxAllowed = if (hasRight) maxSwipePx else 0f
                             val next = (offsetX.value + dragAmount).coerceIn(minAllowed, maxAllowed)
                             val nowCrossed = abs(next) >= thresholdPx
                             if (nowCrossed && !crossed) {
                                 crossed = true
-                                haptics?.tick()
+                                latestHaptics?.tick()
                             } else if (!nowCrossed && crossed) {
                                 crossed = false
                             }

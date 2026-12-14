@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
@@ -27,11 +28,16 @@ import io.github.morphling0717.canto.remote.core.design.LocalCantoPalette
 import kotlin.math.abs
 import kotlin.math.round
 
+val DEFAULT_FADER_DETENTS = floatArrayOf(0f, 0.5f, 1f)
+
 /**
- * Broadcast Engraved Precision Studio Fader:
- * - 6dp horizontal intent lock so vertical scrolling NEVER accidentally scrubs volume/seek/darkroom sliders
- * - Strict step quantization (guarantees integer/clean decimal values -> ZERO HTTP 422 errors!)
- * - Magnetic detent landmarks (0% / 50% / 100%) with X-axis linear motor `detent()` feedback
+ * Broadcast Engraved Precision Studio Fader (120Hz zero-latency tactile):
+ * - Zero-cancellation `pointerInput(Unit)` using `rememberUpdatedState` so live playback ticks
+ *   or parent recompositions NEVER kill an in-progress drag or tap!
+ * - Exact `dp.toPx()` track padding alignment between touch coordinates and drawn thumb
+ * - 5dp horizontal intent lock yields cleanly to vertical scrolling while tracking fingers 1:1
+ * - Strict step quantization (guarantees integer/clean decimal values -> ZERO HTTP 422 errors)
+ * - Magnetic detent landmarks with X-axis linear motor feedback
  */
 @Composable
 fun StudioFader(
@@ -45,58 +51,76 @@ fun StudioFader(
     enabled: Boolean = true,
     accentOverride: Color? = null,
     tickCount: Int = 11,
-    detents: FloatArray = floatArrayOf(0f, 0.5f, 1f),
+    detents: FloatArray = DEFAULT_FADER_DETENTS,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalCantoPalette.current
     val fillColor = accentOverride ?: palette.accent
-    val trackBg = if (palette.isPlaybill) Color(0x201A1815) else Color(0x26FFFFFF)
-    val tickCol = if (palette.isPlaybill) Color(0x301A1815) else Color(0x2EFFFFFF)
+    val trackBg = if (palette.isPlaybill) Color(0x221A1815) else Color(0x2AFFFFFF)
+    val tickCol = if (palette.isPlaybill) Color(0x321A1815) else Color(0x2EFFFFFF)
     val knobBg = if (palette.isPlaybill) Color(0xFFFAF8F3) else Color(0xFF151922)
-    val touchSlopPx = with(LocalDensity.current) { 6.dp.toPx() }
 
+    val density = LocalDensity.current
+    val touchSlopPx = with(density) { 5.dp.toPx() }
+    val padPx = with(density) { 12.dp.toPx() }
+
+    val latestMin by rememberUpdatedState(min)
+    val latestMax by rememberUpdatedState(max)
+    val latestStep by rememberUpdatedState(step)
+    val latestDetents by rememberUpdatedState(detents)
+    val latestValue by rememberUpdatedState(value)
     val latestOnChange by rememberUpdatedState(onValueChange)
     val latestOnCommit by rememberUpdatedState(onValueChangeFinished)
     val latestEnabled by rememberUpdatedState(enabled)
+    val latestHaptics by rememberUpdatedState(haptics)
 
     var dragging by remember { mutableStateOf(false) }
+    var localDragValue by remember { mutableFloatStateOf(value) }
     var lastDetentIdx by remember { mutableFloatStateOf(-1f) }
 
-    fun quantize(raw: Float): Float {
-        val clamped = raw.coerceIn(min, max)
-        if (step <= 0f) return clamped
-        val snapped = min + round((clamped - min) / step) * step
-        return snapped.coerceIn(min, max)
+    fun quantize(raw: Float, lo: Float, hi: Float, st: Float): Float {
+        val clamped = raw.coerceIn(lo, hi)
+        if (st <= 0f) return clamped
+        val snapped = lo + round((clamped - lo) / st) * st
+        return snapped.coerceIn(lo, hi)
     }
 
+    val displayValue = if (dragging) localDragValue else value
     val span = (max - min).coerceAtLeast(0.0001f)
-    val fraction = ((value - min) / span).coerceIn(0f, 1f)
+    val fraction = ((displayValue - min) / span).coerceIn(0f, 1f)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(34.dp)
-            .pointerInput(min, max, step, detents) {
+            .height(42.dp)
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     if (!latestEnabled) return@awaitEachGesture
+
                     val startX = down.position.x
                     val startY = down.position.y
                     var lockedHorizontal = false
-                    var latestVal = value
+                    var latestVal = latestValue
 
-                    fun applyAtX(x: Float) {
-                        val pad = 12f
-                        val usable = (size.width - pad * 2f).coerceAtLeast(1f)
-                        val norm = ((x - pad) / usable).coerceIn(0f, 1f)
-                        val next = quantize(min + norm * (max - min))
-                        // Check magnetic detent crossing
-                        for (d in detents) {
+                    fun computeAtX(x: Float): Float {
+                        val lo = latestMin
+                        val hi = latestMax
+                        val usable = (size.width - padPx * 2f).coerceAtLeast(1f)
+                        val norm = ((x - padPx) / usable).coerceIn(0f, 1f)
+                        val next = quantize(lo + norm * (hi - lo), lo, hi, latestStep)
+                        for (d in latestDetents) {
                             if (abs(norm - d) < 0.025f && lastDetentIdx != d) {
                                 lastDetentIdx = d
-                                haptics?.detent()
+                                latestHaptics?.detent()
                             }
                         }
+                        return next
+                    }
+
+                    fun applyAtX(x: Float) {
+                        val next = computeAtX(x)
+                        localDragValue = next
                         if (next != latestVal) {
                             latestVal = next
                             latestOnChange(next)
@@ -108,23 +132,26 @@ fun StudioFader(
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
                             if (!lockedHorizontal) {
-                                // Clean tap jump
+                                // Clean single tap jump anywhere on track
                                 applyAtX(change.position.x)
-                                haptics?.tick()
+                                latestHaptics?.tick()
                             }
                             dragging = false
                             lastDetentIdx = -1f
                             latestOnCommit?.invoke(latestVal)
                             break
                         }
+
                         val dx = abs(change.position.x - startX)
                         val dy = abs(change.position.y - startY)
                         if (!lockedHorizontal) {
-                            if (dy > touchSlopPx && dy > dx * 1.15f) {
-                                // Vertical scroll gesture — yield cleanly to parent LazyColumn/Column!
+                            if (dy > touchSlopPx * 1.5f && dy > dx * 1.3f) {
+                                // Clearly vertical scroll — yield cleanly to parent scroll container
+                                dragging = false
+                                lastDetentIdx = -1f
                                 break
                             }
-                            if (dx > touchSlopPx && dx >= dy) {
+                            if (dx > touchSlopPx && dx >= dy * 0.85f) {
                                 lockedHorizontal = true
                                 dragging = true
                                 change.consume()
@@ -140,16 +167,16 @@ fun StudioFader(
                 }
             },
     ) {
-        Canvas(modifier = Modifier.fillMaxWidth().height(34.dp)) {
+        Canvas(modifier = Modifier.fillMaxWidth().height(42.dp)) {
             val pad = 12.dp.toPx()
-            val trackY = 12.dp.toPx()
-            val trackH = 5.dp.toPx()
+            val trackY = 17.dp.toPx()
+            val trackH = 5.5.dp.toPx()
             val usableW = (size.width - pad * 2f).coerceAtLeast(1f)
             val fillW = usableW * fraction
 
             // Engraved ruler ticks underneath track
             if (tickCount >= 3) {
-                val tickTop = trackY + 9.dp.toPx()
+                val tickTop = trackY + 11.dp.toPx()
                 for (i in 0 until tickCount) {
                     val tx = pad + (i.toFloat() / (tickCount - 1)) * usableW
                     val major = i == 0 || i == tickCount - 1 || i == tickCount / 2
@@ -183,12 +210,12 @@ fun StudioFader(
 
             // Engraved studio fader cap
             val thumbX = pad + fillW
-            val capW = if (dragging) 17.dp.toPx() else 14.dp.toPx()
-            val capH = if (dragging) 23.dp.toPx() else 20.dp.toPx()
+            val capW = if (dragging) 19.dp.toPx() else 15.dp.toPx()
+            val capH = if (dragging) 25.dp.toPx() else 21.dp.toPx()
             if (dragging) {
                 drawCircle(
-                    color = fillColor.copy(alpha = 0.24f),
-                    radius = capH * 0.85f,
+                    color = fillColor.copy(alpha = 0.26f),
+                    radius = capH * 0.9f,
                     center = Offset(thumbX, trackY),
                 )
             }
@@ -203,9 +230,8 @@ fun StudioFader(
                 topLeft = Offset(thumbX - capW / 2f, trackY - capH / 2f),
                 size = Size(capW, capH),
                 cornerRadius = CornerRadius(capW / 2f, capW / 2f),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6.dp.toPx()),
+                style = Stroke(width = 1.6.dp.toPx()),
             )
-            // Center index notch line
             drawLine(
                 color = if (enabled) fillColor else fillColor.copy(alpha = 0.4f),
                 start = Offset(thumbX, trackY - capH * 0.24f),

@@ -144,6 +144,24 @@ class CantoControlSocket(
 
     fun sendSimpleCmd(cmd: String): Boolean = sendCommand(buildJsonObject { put("cmd", cmd) }.toString())
 
+    fun sendPlayNext(): Boolean = sendSimpleCmd("play_next")
+    fun sendTogglePause(): Boolean = sendSimpleCmd("toggle_pause")
+    fun sendPause(): Boolean = sendSimpleCmd("pause")
+    fun sendResume(): Boolean = sendSimpleCmd("resume")
+    fun sendStop(): Boolean = sendSimpleCmd("stop")
+    fun sendResyncVideo(): Boolean = sendSimpleCmd("resync_video")
+    fun sendClearQueue(): Boolean = sendSimpleCmd("clear_queue")
+    fun sendClearAlbumQueue(): Boolean = sendSimpleCmd("clear_album_queue")
+    fun sendToggleDesktopLyrics(): Boolean = sendSimpleCmd("toggle_desktop_lyrics")
+
+    fun sendReplay(): Boolean {
+        val ok = sendSeek(0.0)
+        if (_snapshot.value?.status == "paused") {
+            sendResume()
+        }
+        return ok
+    }
+
     fun sendVolume(volume: Float): Boolean = sendCommand(
         buildJsonObject {
             put("cmd", "set_volume")
@@ -158,12 +176,25 @@ class CantoControlSocket(
         }.toString(),
     )
 
-    fun sendSeek(secs: Double): Boolean = sendCommand(
-        buildJsonObject {
-            put("cmd", "seek")
-            put("secs", secs.coerceAtLeast(0.0))
-        }.toString(),
-    )
+    fun sendSeek(secs: Double): Boolean {
+        val target = secs.coerceAtLeast(0.0)
+        // Optimistically snap local PLL clock immediately so seek bar & lyrics never snap back during RTT
+        val clk = _clockTick.value
+        if (clk != null && !clk.isExternal) {
+            pushClockTick(
+                clk.copy(
+                    positionSecs = target,
+                    positionAtMs = ntp.estimatedServerNowMs(),
+                ),
+            )
+        }
+        return sendCommand(
+            buildJsonObject {
+                put("cmd", "seek")
+                put("secs", target)
+            }.toString(),
+        )
+    }
 
     fun sendOrderMode(mode: String): Boolean = sendCommand(
         buildJsonObject { put("cmd", "set_order_mode"); put("mode", mode) }.toString(),
@@ -177,8 +208,24 @@ class CantoControlSocket(
         buildJsonObject { put("cmd", "set_global_video_enabled"); put("enabled", enabled) }.toString(),
     )
 
-    fun sendQueueIdCmd(cmd: String, id: String): Boolean = sendCommand(
-        buildJsonObject { put("cmd", cmd); put("id", id) }.toString(),
+    fun sendPromoteQueue(id: String): Boolean = sendCommand(
+        buildJsonObject { put("cmd", "promote_queue"); put("id", id) }.toString(),
+    )
+
+    fun sendRemoveQueue(id: String): Boolean = sendCommand(
+        buildJsonObject { put("cmd", "remove_queue"); put("id", id) }.toString(),
+    )
+
+    fun sendPlayQueueItem(id: String): Boolean = sendCommand(
+        buildJsonObject { put("cmd", "play_queue_item"); put("id", id) }.toString(),
+    )
+
+    fun sendSwitchEffectMode(mode: String): Boolean = sendCommand(
+        buildJsonObject { put("cmd", "switch_effect_mode"); put("mode", mode) }.toString(),
+    )
+
+    fun sendSwitchBoardTheme(theme: String): Boolean = sendCommand(
+        buildJsonObject { put("cmd", "switch_board_theme"); put("theme", theme) }.toString(),
     )
 
     fun triggerSyncBurst() {
@@ -479,6 +526,20 @@ class CantoControlSocket(
                 val cfg = runCatching { CantoJson.decodeFromJsonElement<AppConfig>(data) }.getOrNull() ?: return
                 (data as? JsonObject)?.let { api.updateCachedRawConfig(it) }
                 patchSnapshot { it.copy(config = cfg) }
+            }
+
+            "video_seek" -> {
+                val obj = data as? JsonObject ?: return
+                val pos = (obj["position_secs"] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: return
+                val clk = _clockTick.value ?: return
+                if (!clk.isExternal) {
+                    pushClockTick(clk.copy(positionSecs = pos, positionAtMs = ntp.estimatedServerNowMs()))
+                }
+            }
+
+            "video_playback_rate_changed" -> {
+                val rate = (data as? JsonPrimitive)?.content?.toDoubleOrNull() ?: return
+                patchSnapshot { it.copy(config = it.config.copy(videoPlaybackRate = rate)) }
             }
 
             "toast" -> {

@@ -216,14 +216,18 @@ fun DarkroomTab(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     for ((id, label) in listOf(
-                        "firefly" to "流萤墨金",
-                        "glass" to "霜华玻璃",
-                        "minimal_light" to "纸页戏单",
-                        "neon" to "霓虹赛博",
-                        "vinyl" to "黑胶唱机",
-                        "broadcast" to "导播字幕",
+                        "glass" to "晨雾琉璃",
+                        "vinyl" to "黑胶唱盘台",
+                        "bar" to "演播流光带",
+                        "firefly" to "星轨声景台",
+                        "cyber" to "赛博战术仪",
+                        "sakura" to "宣纸花笺",
                     )) {
-                        ChipPill(label, draftOverlay.theme == id, { app.haptics.tick(); commitOverlay { it.copy(theme = id) } })
+                        ChipPill(label, draftOverlay.theme == id, {
+                            app.haptics.tick()
+                            app.controlSocket.sendSwitchBoardTheme(id)
+                            commitOverlay { it.copy(theme = id) }
+                        })
                     }
                 }
                 ColorSwatchStrip("主题强调色", draftOverlay.accentColor) { hex ->
@@ -255,6 +259,22 @@ fun DarkroomTab(
             }
 
             1 -> DarkroomCard("CH-02 16:9 视频剧场调色台") {
+                Text("视频框架主题", color = palette.inkMuted, fontSize = 11.sp)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for ((id, label) in listOf(
+                        "minimal" to "纯净无框",
+                        "firefly" to "萤火微光",
+                        "glass" to "极简毛玻璃",
+                        "vinyl" to "黑胶暖调",
+                        "cyber" to "赛博霓虹",
+                        "sakura" to "樱花和风",
+                    )) {
+                        ChipPill(label, draftOverlay.video.theme == id, { app.haptics.tick(); commitOverlay { it.copy(video = it.video.copy(theme = id)) } })
+                    }
+                }
                 ColorSwatchStrip("进度条与 HUD 主色", draftOverlay.video.accentColor) { hex ->
                     app.haptics.tick(); commitOverlay { it.copy(video = it.video.copy(accentColor = hex)) }
                 }
@@ -272,9 +292,35 @@ fun DarkroomTab(
 
             2 -> DarkroomCard("CH-03 独立歌词字幕调色台") {
                 Text("扫光动效风格", color = palette.inkMuted, fontSize = 11.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((id, label) in listOf("karaoke_sweep" to "逐字扫光", "word_glow" to "光晕浮现", "slide_fade" to "滑动淡入", "minimal" to "极简纯字")) {
-                        ChipPill(label, draftOverlay.lyrics.effectStyle == id, { app.haptics.tick(); commitOverlay { it.copy(lyrics = it.lyrics.copy(effectStyle = id)) } }, Modifier.weight(1f))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for ((id, label) in listOf(
+                        "karaoke_sweep" to "渐进扫光",
+                        "spring_glow" to "弹跳发光",
+                        "apple_depth" to "景深滚动",
+                        "neon_stroke" to "霓虹描边",
+                        "clean_broadcast" to "清晰字幕",
+                    )) {
+                        ChipPill(label, draftOverlay.lyrics.effectStyle == id, { app.haptics.tick(); commitOverlay { it.copy(lyrics = it.lyrics.copy(effectStyle = id)) } })
+                    }
+                }
+                Text("底板皮肤", color = palette.inkMuted, fontSize = 11.sp)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for ((id, label) in listOf(
+                        "transparent" to "纯透明",
+                        "pill" to "柔光胶囊",
+                        "firefly" to "萤火微光",
+                        "glass" to "毛玻璃",
+                        "vinyl" to "黑胶暖调",
+                        "cyber" to "赛博霓虹",
+                        "sakura" to "樱花和风",
+                    )) {
+                        ChipPill(label, draftOverlay.lyrics.theme == id, { app.haptics.tick(); commitOverlay { it.copy(lyrics = it.lyrics.copy(theme = id)) } })
                     }
                 }
                 Text("字幕对齐", color = palette.inkMuted, fontSize = 11.sp)
@@ -330,8 +376,8 @@ fun DarkroomTab(
             else -> DarkroomCard("CH-05 18 种 Folia 全屏舞台特效") {
                 // Engine Filter
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (eng in listOf("ALL", "GLSL", "Pixi", "Canvas")) {
-                        ChipPill(if (eng == "ALL") "全部 18" else eng, engineFilter == eng, { app.haptics.tick(); engineFilter = eng }, Modifier.weight(1f))
+                    for ((code, label) in listOf("ALL" to "全部 18", "DOM" to "DOM", "Canvas" to "Canvas", "Pixi" to "Pixi", "3D" to "3D")) {
+                        ChipPill(label, engineFilter == code, { app.haptics.tick(); engineFilter = code }, Modifier.weight(1f))
                     }
                 }
 
@@ -353,6 +399,7 @@ fun DarkroomTab(
                                 .border(if (active) 1.5.dp else 1.dp, if (active) palette.accent else palette.hairline, RoundedCornerShape(12.dp))
                                 .clickable {
                                     app.haptics.detent()
+                                    app.controlSocket.sendSwitchEffectMode(preset.id)
                                     commitOverlay { it.copy(effect = it.effect.copy(mode = preset.id)) }
                                 }
                                 .padding(6.dp),
@@ -389,6 +436,26 @@ fun DarkroomTab(
                             Text(preset.name, color = if (active) palette.accent else palette.inkPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(preset.enName, color = palette.inkMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                    }
+                }
+
+                // Background Atmosphere Mode
+                Text("舞台背景着色器", color = palette.inkMuted, fontSize = 11.sp)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for ((id, label) in listOf(
+                        "latent" to "隐现流光",
+                        "common" to "几何氛围",
+                        "monet" to "莫奈油画",
+                        "nomand" to "漫游抖动",
+                        "sora" to "璀璨星空",
+                    )) {
+                        ChipPill(label, draftOverlay.effect.backgroundMode == id, {
+                            app.haptics.tick()
+                            commitOverlay { it.copy(effect = it.effect.copy(backgroundMode = id)) }
+                        })
                     }
                 }
 

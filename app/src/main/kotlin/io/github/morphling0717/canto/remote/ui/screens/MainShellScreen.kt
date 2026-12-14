@@ -88,6 +88,7 @@ fun MainShellScreen(
 
     val prefs by app.prefs.collectAsState()
     val snapshot by app.controlSocket.snapshot.collectAsState()
+    val clockTick by app.controlSocket.clockTick.collectAsState()
     val connState by app.controlSocket.connState.collectAsState()
     val rttMs by app.controlSocket.rttMs.collectAsState()
     val clockOffsetMs by app.controlSocket.clockOffsetMs.collectAsState()
@@ -164,7 +165,8 @@ fun MainShellScreen(
     val isExt = output != null && output.source != "internal" && output.title.isNotBlank()
     val isPlaying = if (isExt) output?.status == "playing" else snapshot?.status == "playing"
     val trackTitle = if (isExt) output?.title.orEmpty() else np?.item?.media?.title.orEmpty()
-    val liveLyric = if (isExt) output?.lyricNow?.now?.text.orEmpty() else np?.lyricNow?.now?.text.orEmpty()
+    val liveLyric = clockTick?.lyricNow?.now?.text?.takeIf { it.isNotBlank() }
+        ?: if (isExt) output?.lyricNow?.now?.text.orEmpty() else np?.lyricNow?.now?.text.orEmpty()
     val miniCover = app.resolveCoverUrl(if (isExt) output?.coverUrl else np?.item?.media?.cover?.url, 200)
 
     fun launchVinyl(start: Offset, cover: String?, isPlayNow: Boolean) {
@@ -388,8 +390,8 @@ fun MainShellScreen(
             liveLyricLine = liveLyric,
             coverUrl = miniCover,
             isPlaying = isPlaying,
-            onTogglePlay = { app.controlSocket.sendSimpleCmd("toggle_pause") },
-            onNext = { app.controlSocket.sendSimpleCmd("next") },
+            onTogglePlay = { app.controlSocket.sendTogglePause() },
+            onNext = { app.controlSocket.sendPlayNext() },
             onOpenTeleprompter = { teleprompterOpen = true },
             haptics = app.haptics,
             modifier = Modifier.align(Alignment.BottomCenter),

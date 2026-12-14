@@ -200,44 +200,26 @@ private fun StageMainDeck(
     val coverUrl = app.resolveCoverUrl(rawCover, 500)
     val durationSecs = (if (isExternal) output?.durationSecs else np?.durationSecs)?.coerceAtLeast(0.0) ?: 0.0
     val lyrics = if (isExternal) output?.lyrics.orEmpty() else np?.lyrics.orEmpty()
-    val isVideo = !isExternal && np?.effectiveMode == "video"
-
-    var livePosSecs by remember { mutableFloatStateOf(0f) }
-    var scrubbingPos by remember { mutableStateOf<Float?>(null) }
-    var draggingVol by remember { mutableStateOf<Float?>(null) }
+    val isVideo = !isExternal && np?.effectiveMode == "video_stage"
 
     val serverVol = snapshot?.config?.volume ?: 0.5f
     val isMuted = snapshot?.config?.muted ?: false
-
-    // 120Hz smooth local clock readout for seek bar & clickable lyric preview
-    LaunchedEffect(snapshot?.status, isExternal, title) {
-        while (true) {
-            withFrameNanos {
-                livePosSecs = app.controlSocket.syncClock.sample(localLyricOffsetMs).toFloat()
-            }
-        }
-    }
-
-    val effectivePos = scrubbingPos ?: livePosSecs
-    val karaokeFrame = remember(lyrics, (effectivePos * 10f).roundToInt()) {
-        KaraokeLayoutEngine.computeFrame(lyrics, effectivePos.toDouble())
-    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 128.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 128.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Signature 3D Gyroscope Vinyl Song-Box + Track Metadata
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .background(palette.surface1.copy(alpha = 0.86f))
-                .border(1.dp, palette.hairlineStrong, RoundedCornerShape(20.dp))
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .border(1.dp, palette.hairlineStrong, RoundedCornerShape(18.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             GyroPocketCase(
@@ -250,6 +232,7 @@ private fun StageMainDeck(
                 ecoMode = ecoMode,
                 externalKind = if (isExternal) output?.source else null,
                 gyroTilt = gyroTilt,
+                sleeveHeight = 124.dp,
                 onBitmapLoaded = { key, bmp ->
                     app.onHeroCoverBitmapLoaded(key, bmp)
                 },
@@ -258,23 +241,23 @@ private fun StageMainDeck(
                     onOpenTeleprompter()
                 },
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = title.ifBlank { "等待演奏曲目" },
                 color = palette.inkPrimary,
-                fontSize = 17.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(1.dp))
             Text(
                 text = buildString {
                     append(artist.ifBlank { "歌匣无线遥控已就绪" })
                     if (!requester.isNullOrBlank()) append(" · 点歌: $requester")
                 },
                 color = palette.inkSecondary,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -289,97 +272,32 @@ private fun StageMainDeck(
             measuredLufs = np?.measuredLufs,
         )
 
-        // Clickable Live Karaoke Lyric Preview Strip -> launches 120Hz Native Teleprompter!
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(palette.surface1)
-                .border(1.dp, palette.accent.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
-                .clickable {
-                    app.haptics.detent()
-                    onOpenTeleprompter()
-                }
-                .padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = karaokeFrame.activeLine?.text?.ifBlank { "♪ 间奏中…" }
-                        ?: if (title.isBlank()) "空闲待机 · 点击进入 120Hz 全屏提词器" else "♪ 暂无同步歌词 · 点击打开提词器",
-                    color = palette.accent,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val aux = karaokeFrame.activeTrans ?: karaokeFrame.activeRoma ?: karaokeFrame.nextLines.firstOrNull()?.text
-                if (!aux.isNullOrBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = aux,
-                        color = palette.inkSecondary,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(palette.accent.copy(alpha = 0.16f))
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Fullscreen, contentDescription = null, tint = palette.accent, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("提词器", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
+        // Clickable Live Karaoke Lyric Preview Strip (isolated clock ticker -> zero parent recomposition!)
+        StageLiveLyricStrip(
+            app = app,
+            lyrics = lyrics,
+            title = title,
+            localLyricOffsetMs = localLyricOffsetMs,
+            onOpenTeleprompter = onOpenTeleprompter,
+        )
 
         // Transport + Seek + Volume Studio Console Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(palette.surface1)
-                .border(1.dp, palette.hairlineStrong, RoundedCornerShape(18.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .border(1.dp, palette.hairlineStrong, RoundedCornerShape(16.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            // Seek Fader
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(formatMmSs(effectivePos.toDouble()), color = palette.accent, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = if (isExternal) "外部捕获只读进度" else "TIMECODE",
-                        color = palette.inkMuted,
-                        fontSize = 9.sp,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    Text(formatMmSs(durationSecs), color = palette.inkSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                }
-                StudioFader(
-                    value = effectivePos.coerceIn(0f, durationSecs.toFloat().coerceAtLeast(1f)),
-                    min = 0f,
-                    max = durationSecs.toFloat().coerceAtLeast(1f),
-                    step = 0.5f,
-                    enabled = !isExternal && durationSecs > 1.0,
-                    haptics = app.haptics,
-                    onValueChange = { scrubbingPos = it },
-                    onValueChangeFinished = { target ->
-                        scrubbingPos = null
-                        app.controlSocket.sendSeek(target.toDouble())
-                    },
-                )
-            }
+            // Isolated 120Hz Seek Fader (never recomposes parent or cancels gestures!)
+            StageSeekFaderSection(
+                app = app,
+                durationSecs = durationSecs,
+                isExternal = isExternal,
+                localLyricOffsetMs = localLyricOffsetMs,
+            )
 
             // Transport 4-button Core
             Row(
@@ -392,17 +310,17 @@ private fun StageMainDeck(
                     label = "重播",
                     onClick = {
                         app.haptics.detent()
-                        app.controlSocket.sendSimpleCmd("replay")
+                        app.controlSocket.sendReplay()
                     },
                 )
                 Box(
                     modifier = Modifier
-                        .size(62.dp)
+                        .size(54.dp)
                         .clip(CircleShape)
                         .background(palette.accent)
                         .clickable {
                             app.haptics.commit()
-                            app.controlSocket.sendSimpleCmd("toggle_pause")
+                            app.controlSocket.sendTogglePause()
                         },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -410,7 +328,7 @@ private fun StageMainDeck(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (isPlaying) "暂停" else "播放",
                         tint = palette.textOnAccent,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(28.dp),
                     )
                 }
                 TransportSmallButton(
@@ -418,7 +336,7 @@ private fun StageMainDeck(
                     label = "切歌",
                     onClick = {
                         app.haptics.detent()
-                        app.controlSocket.sendSimpleCmd("next")
+                        app.controlSocket.sendPlayNext()
                     },
                 )
                 TransportSmallButton(
@@ -426,61 +344,17 @@ private fun StageMainDeck(
                     label = "停止",
                     onClick = {
                         app.haptics.detent()
-                        app.controlSocket.sendSimpleCmd("stop")
+                        app.controlSocket.sendStop()
                     },
                 )
             }
 
-            // Host Volume Fader
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(if (isMuted) palette.signalRed.copy(alpha = 0.16f) else palette.surface2)
-                        .clickable {
-                            app.haptics.detent()
-                            app.controlSocket.sendMuted(!isMuted)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                        contentDescription = "静音切换",
-                        tint = if (isMuted) palette.signalRed else palette.accent,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                StudioFader(
-                    value = draggingVol ?: serverVol,
-                    min = 0f,
-                    max = 1f,
-                    step = 0.02f,
-                    haptics = app.haptics,
-                    onValueChange = { v ->
-                        draggingVol = v
-                        app.controlSocket.sendVolume(v)
-                    },
-                    onValueChangeFinished = { v ->
-                        draggingVol = null
-                        app.controlSocket.sendVolume(v)
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "${((draggingVol ?: serverVol) * 100f).roundToInt()}%",
-                    color = palette.inkPrimary,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(36.dp),
-                )
-            }
+            // Smooth Throttled Host Volume Fader (zero lag, zero bounce-back!)
+            StageVolumeFaderSection(
+                app = app,
+                serverVol = serverVol,
+                isMuted = isMuted,
+            )
         }
 
         // Conditional BV Video Rate / Quality / Resync Card
@@ -515,7 +389,7 @@ private fun StageMainDeck(
                             .background(palette.sky)
                             .clickable {
                                 app.haptics.detent()
-                                app.controlSocket.sendSimpleCmd("resync_video")
+                                app.controlSocket.sendResyncVideo()
                                 onToast("已触发视频音画重同步")
                             }
                             .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -584,7 +458,7 @@ private fun StageMainDeck(
             }
             val curAuto = snapshot?.config?.diange?.resolvedAutoPlayMode() ?: "auto_all"
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for ((mode, label) in listOf("auto_all" to "全自动连播", "manual_all" to "手动切歌", "idle_only" to "仅空闲连播")) {
+                for ((mode, label) in listOf("auto_all" to "全自动连播", "audio_only_auto" to "仅听歌连播", "manual_all" to "手动切歌")) {
                     ChipPill(
                         text = label,
                         active = curAuto == mode,
@@ -658,7 +532,7 @@ private fun StageQueueDeck(
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {
                                     app.haptics.warning()
-                                    app.controlSocket.sendSimpleCmd("clear_queue")
+                                    app.controlSocket.sendClearQueue()
                                     onToast("已清空待播队列")
                                 }
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -679,11 +553,11 @@ private fun StageQueueDeck(
                                 rightLabel = "顶置",
                                 leftLabel = "移除",
                                 onSwipeRight = {
-                                    app.controlSocket.sendQueueIdCmd("promote_queue_item", item.id)
+                                    app.controlSocket.sendPromoteQueue(item.id)
                                     onToast("已顶置《${item.media.title}》")
                                 },
                                 onSwipeLeft = {
-                                    app.controlSocket.sendQueueIdCmd("remove_queue_item", item.id)
+                                    app.controlSocket.sendRemoveQueue(item.id)
                                     onToast("已移除《${item.media.title}》")
                                 },
                             ) {
@@ -693,17 +567,17 @@ private fun StageQueueDeck(
                                     coverUrl = app.resolveCoverUrl(item.media.cover.url, 200),
                                     onPlayNow = {
                                         app.haptics.commit()
-                                        app.controlSocket.sendQueueIdCmd("play_queue_item", item.id)
+                                        app.controlSocket.sendPlayQueueItem(item.id)
                                     },
                                     onPromote = {
                                         app.haptics.detent()
-                                        app.controlSocket.sendQueueIdCmd("promote_queue_item", item.id)
+                                        app.controlSocket.sendPromoteQueue(item.id)
                                     },
                                     onMoveUp = if (idx > 0) {
                                         {
                                             app.haptics.tick()
                                             scope.launch {
-                                                runCatching { app.apiClient.reorderQueue(session, item.id, idx - 1) }
+                                                runCatching { app.apiClient.reorderQueue(session, idx, idx - 1) }
                                             }
                                         }
                                     } else null,
@@ -711,7 +585,7 @@ private fun StageQueueDeck(
                                         {
                                             app.haptics.tick()
                                             scope.launch {
-                                                runCatching { app.apiClient.reorderQueue(session, item.id, idx + 1) }
+                                                runCatching { app.apiClient.reorderQueue(session, idx, idx + 1) }
                                             }
                                         }
                                     } else null,
@@ -723,7 +597,7 @@ private fun StageQueueDeck(
                                     },
                                     onRemove = {
                                         app.haptics.warning()
-                                        app.controlSocket.sendQueueIdCmd("remove_queue_item", item.id)
+                                        app.controlSocket.sendRemoveQueue(item.id)
                                     },
                                 )
                             }
@@ -748,7 +622,7 @@ private fun StageQueueDeck(
                                     modifier = Modifier
                                         .clickable {
                                             app.haptics.warning()
-                                            app.controlSocket.sendSimpleCmd("clear_album_queue")
+                                            app.controlSocket.sendClearAlbumQueue()
                                         }
                                         .padding(6.dp),
                                 )
@@ -761,7 +635,7 @@ private fun StageQueueDeck(
                                 coverUrl = app.resolveCoverUrl(item.media.cover.url, 200),
                                 onPlayNow = {
                                     app.haptics.commit()
-                                    app.controlSocket.sendQueueIdCmd("play_queue_item", item.id)
+                                    app.controlSocket.sendPlayQueueItem(item.id)
                                 },
                                 onPromote = null,
                                 onMoveUp = null,
@@ -769,7 +643,7 @@ private fun StageQueueDeck(
                                 onToggleMode = null,
                                 onRemove = {
                                     app.haptics.warning()
-                                    app.controlSocket.sendQueueIdCmd("remove_queue_item", item.id)
+                                    app.controlSocket.sendRemoveQueue(item.id)
                                 },
                             )
                         }
@@ -1154,9 +1028,9 @@ private fun QueueItemCard(
         }
         if (onToggleMode != null) {
             Icon(
-                imageVector = if (item.playbackMode == "video") Icons.Rounded.Movie else Icons.Rounded.MusicNote,
+                imageVector = if (item.playbackMode == "video_stage") Icons.Rounded.Movie else Icons.Rounded.MusicNote,
                 contentDescription = "切换音影模式",
-                tint = if (item.playbackMode == "video") palette.sky else palette.inkMuted,
+                tint = if (item.playbackMode == "video_stage") palette.sky else palette.inkMuted,
                 modifier = Modifier.size(18.dp).clickable { onToggleMode() },
             )
             Spacer(Modifier.width(6.dp))
@@ -1267,4 +1141,216 @@ fun formatMmSs(secs: Double): String {
     val m = total / 60
     val s = total % 60
     return "${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}"
+}
+
+@Composable
+private fun StageLiveLyricStrip(
+    app: CantoApplication,
+    lyrics: List<io.github.morphling0717.canto.remote.core.model.LyricsTrack>,
+    title: String,
+    localLyricOffsetMs: Int,
+    onOpenTeleprompter: () -> Unit,
+) {
+    val palette = LocalCantoPalette.current
+    var sampledPos by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(localLyricOffsetMs, title) {
+        while (true) {
+            sampledPos = app.controlSocket.syncClock.sample(localLyricOffsetMs).toFloat()
+            kotlinx.coroutines.delay(120L)
+        }
+    }
+
+    val karaokeFrame = remember(lyrics, (sampledPos * 5f).roundToInt()) {
+        KaraokeLayoutEngine.computeFrame(lyrics, sampledPos.toDouble())
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.surface1)
+            .border(1.dp, palette.accent.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
+            .clickable {
+                app.haptics.detent()
+                onOpenTeleprompter()
+            }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = karaokeFrame.activeLine?.text?.ifBlank { "♪ 间奏中…" }
+                    ?: if (title.isBlank()) "空闲待机 · 点击进入 120Hz 全屏提词器" else "♪ 暂无同步歌词 · 点击打开提词器",
+                color = palette.accent,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val aux = karaokeFrame.activeTrans ?: karaokeFrame.activeRoma ?: karaokeFrame.nextLines.firstOrNull()?.text
+            if (!aux.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = aux,
+                    color = palette.inkSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(9.dp))
+                .background(palette.accent.copy(alpha = 0.16f))
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Fullscreen, contentDescription = null, tint = palette.accent, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("提词器", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StageSeekFaderSection(
+    app: CantoApplication,
+    durationSecs: Double,
+    isExternal: Boolean,
+    localLyricOffsetMs: Int,
+) {
+    val palette = LocalCantoPalette.current
+    var livePosSecs by remember { mutableFloatStateOf(0f) }
+    var scrubbingPos by remember { mutableStateOf<Float?>(null) }
+
+    LaunchedEffect(localLyricOffsetMs, isExternal) {
+        while (true) {
+            livePosSecs = app.controlSocket.syncClock.sample(localLyricOffsetMs).toFloat()
+            kotlinx.coroutines.delay(150L)
+        }
+    }
+
+    val effectivePos = scrubbingPos ?: livePosSecs
+    val maxSecs = durationSecs.toFloat().coerceAtLeast(1f)
+
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(formatMmSs(effectivePos.toDouble()), color = palette.accent, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+            Text(
+                text = if (isExternal) "外部捕获只读进度" else if (scrubbingPos != null) "松手即跳转" else "TIMECODE",
+                color = if (scrubbingPos != null) palette.accent else palette.inkMuted,
+                fontSize = 9.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+            Text(formatMmSs(durationSecs), color = palette.inkSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        }
+        StudioFader(
+            value = effectivePos.coerceIn(0f, maxSecs),
+            min = 0f,
+            max = maxSecs,
+            step = 0.5f,
+            enabled = !isExternal && durationSecs > 1.0,
+            haptics = app.haptics,
+            onValueChange = { scrubbingPos = it },
+            onValueChangeFinished = { target ->
+                scrubbingPos = null
+                livePosSecs = target
+                app.controlSocket.sendSeek(target.toDouble())
+            },
+        )
+    }
+}
+
+@Composable
+private fun StageVolumeFaderSection(
+    app: CantoApplication,
+    serverVol: Float,
+    isMuted: Boolean,
+) {
+    val palette = LocalCantoPalette.current
+    var localVol by remember { mutableStateOf<Float?>(null) }
+    var holdUntilMs by remember { mutableStateOf(0L) }
+    var lastSendMs by remember { mutableStateOf(0L) }
+
+    // Release optimistic hold once 450ms have elapsed after drag end
+    LaunchedEffect(holdUntilMs) {
+        if (holdUntilMs > 0L) {
+            val wait = (holdUntilMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            if (wait > 0L) kotlinx.coroutines.delay(wait)
+            if (System.currentTimeMillis() >= holdUntilMs) {
+                localVol = null
+            }
+        }
+    }
+
+    val displayedVol = localVol ?: serverVol
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(if (isMuted) palette.signalRed.copy(alpha = 0.16f) else palette.surface2)
+                .clickable {
+                    app.haptics.detent()
+                    app.controlSocket.sendMuted(!isMuted)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                contentDescription = "静音切换",
+                tint = if (isMuted) palette.signalRed else palette.accent,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        StudioFader(
+            value = displayedVol,
+            min = 0f,
+            max = 1f,
+            step = 0.01f,
+            haptics = app.haptics,
+            onValueChange = { v ->
+                localVol = v
+                holdUntilMs = Long.MAX_VALUE
+                if (isMuted && v > 0f) {
+                    app.controlSocket.sendMuted(false)
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastSendMs >= 45L) {
+                    lastSendMs = now
+                    app.controlSocket.sendVolume(v)
+                }
+            },
+            onValueChangeFinished = { v ->
+                localVol = v
+                lastSendMs = System.currentTimeMillis()
+                app.controlSocket.sendVolume(v)
+                app.controlSocket.patchSnapshot { s -> s.copy(config = s.config.copy(volume = v)) }
+                holdUntilMs = System.currentTimeMillis() + 450L
+            },
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "${(displayedVol * 100f).roundToInt()}%",
+            color = palette.inkPrimary,
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.width(38.dp),
+        )
+    }
 }

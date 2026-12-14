@@ -149,7 +149,10 @@ fun ArchiveTab(
                         app.haptics.detent()
                         scope.launch {
                             busySync = true
-                            runCatching { app.apiClient.syncNetEaseDaily(session) }
+                            runCatching {
+                                app.apiClient.syncNetEaseDaily(session)
+                                app.controlSocket.refreshSnapshot(force = true)
+                            }
                                 .onSuccess { onToast("已同步网易云每日推荐歌单") }
                                 .onFailure { onToast(it.message ?: "日推同步失败") }
                             busySync = false
@@ -216,7 +219,10 @@ fun ArchiveTab(
                                     .clickable {
                                         app.haptics.commit()
                                         scope.launch {
-                                            runCatching { app.apiClient.activatePlaylist(session, currentCrate.id) }
+                                            runCatching {
+                                                app.apiClient.activatePlaylist(session, currentCrate.id)
+                                                app.controlSocket.refreshSnapshot(force = true)
+                                            }
                                                 .onSuccess { onToast("已将「${currentCrate.name}」设为空闲轮播源") }
                                         }
                                     }
@@ -252,8 +258,11 @@ fun ArchiveTab(
                                     .clickable {
                                         app.haptics.detent()
                                         scope.launch {
-                                            runCatching { app.apiClient.refreshPlaylist(session, currentCrate.id) }
-                                                .onSuccess { onToast("正在刷新外部歌单源…") }
+                                            runCatching {
+                                                app.apiClient.refreshPlaylist(session, currentCrate.id)
+                                                app.controlSocket.refreshSnapshot(force = true)
+                                            }
+                                                .onSuccess { onToast("已刷新外部歌单源") }
                                         }
                                     },
                                 contentAlignment = Alignment.Center,
@@ -274,7 +283,10 @@ fun ArchiveTab(
                                         val delId = currentCrate.id
                                         confirmDeleteId = null
                                         scope.launch {
-                                            runCatching { app.apiClient.deletePlaylist(session, delId) }
+                                            runCatching {
+                                                app.apiClient.deletePlaylist(session, delId)
+                                                app.controlSocket.refreshSnapshot(force = true)
+                                            }
                                                 .onSuccess { onToast("已删除曲目册「${currentCrate.name}」") }
                                                 .onFailure { onToast(it.message ?: "删除失败") }
                                         }
@@ -324,9 +336,15 @@ fun ArchiveTab(
                             app.haptics.commit()
                             scope.launch {
                                 runCatching {
-                                    app.apiClient.playPlaylistItem(session, currentCrate.id, item.id, playNow)
+                                    if (playNow) {
+                                        app.apiClient.playPlaylistItem(session, currentCrate.id, item.id)
+                                    } else {
+                                        app.apiClient.enqueue(session, item.media, item.playbackMode, playNow = false)
+                                    }
                                 }.onSuccess {
                                     onToast((if (playNow) "已插播" else "已入队") + "《${item.media.title}》")
+                                }.onFailure { err ->
+                                    onToast(err.message ?: "操作失败")
                                 }
                             }
                         }
@@ -395,7 +413,10 @@ fun ArchiveTab(
                                             .clickable {
                                                 app.haptics.warning()
                                                 scope.launch {
-                                                    runCatching { app.apiClient.removePlaylistItem(session, currentCrate.id, item.id) }
+                                                    runCatching {
+                                                        app.apiClient.removePlaylistItem(session, currentCrate.id, item.id)
+                                                        app.controlSocket.refreshSnapshot(force = true)
+                                                    }
                                                         .onSuccess { onToast("已从曲目册移除《${item.media.title}》") }
                                                 }
                                             },
@@ -473,7 +494,10 @@ fun ArchiveTab(
                         showRenameDialog = false
                         app.haptics.commit()
                         scope.launch {
-                            runCatching { app.apiClient.renamePlaylist(session, currentCrate.id, name) }
+                            runCatching {
+                                app.apiClient.renamePlaylist(session, currentCrate.id, name)
+                                app.controlSocket.refreshSnapshot(force = true)
+                            }
                                 .onSuccess { onToast("已重命名为「$name」") }
                         }
                     },
